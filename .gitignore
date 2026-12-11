@@ -1,5 +1,12 @@
+# runtime
+conf/
+*.tar.gz
 *.tar.gz.enc
-/conf/config.json
-/conf/env
 *.log
 backups/
+*.pid
+*.db
+env
+# editor
+*.swp
+.DS_Store

@@ -1,145 +1,444 @@
 #!/usr/bin/env bash
 # ============================================================
 #  NETMEDIA-PanelXray — lib/common.sh
-#  Helper bersama untuk semua script panel.
+#  Helper bersama untuk install.sh, menu.sh, bot.sh, dan scripts/*.
+#
+#  Aturan desain:
+#   * Jangan butuh jq / python / pkill  -> sandbox friendly.
+#   * Semua path bisa di-prefix lewat NETMEDIA_ROOT (dipakai self-test).
+#   * Baca nilai env lewat get_env (bukan `source`), supaya nilai
+#     berisi spasi / kutip / & tidak merusak shell.
 # ============================================================
 
-PANEL_DIR="/etc/netmedia-panel"
+# ---------- Path ----------
+NB="${NETMEDIA_ROOT:-}"                                   # prefix opsional (test)
+CODE_DIR="${NETMEDIA_CODE_DIR:-$NB/opt/netmedia-panel}"    # kode panel
+PANEL_DIR="${NETMEDIA_PANEL_DIR:-$NB/etc/netmedia-panel}"  # data panel
 CONF_DIR="$PANEL_DIR/conf"
-USER_DB="$PANEL_DIR/users.db"          # format: username|uuid|password|expiry|protocol
-ENV_FILE="$PANEL_DIR/env"              # DOMAIN, CF_TOKEN, BOT_TOKEN, CHAT_ID, TLS_MODE, BUG_HOST, dsb
-LOG_FILE="/var/log/netmedia-panel.log"
+RUN_DIR="$PANEL_DIR/run"
+CERT_DIR="$PANEL_DIR/cert"
+BACKUP_DIR="$PANEL_DIR/backups"
+USER_DB="$PANEL_DIR/users.db"      # username|uuid|ssh_password|expiry_epoch|protocols
+ENV_FILE="$PANEL_DIR/env"
+LOG_DIR="${NETMEDIA_LOG_DIR:-$NB/var/log}"
+LOG_FILE="$LOG_DIR/netmedia-panel.log"
 
-# Warna
-RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
-CYAN='\033[0;36m'; WHITE='\033[1;37m'; NC='\033[0m'
+# ---------- Warna ----------
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+    RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'
+    CYAN='\033[0;36m'; WHITE='\033[1;37m'; NC='\033[0m'
+else
+    RED=''; GREEN=''; YELLOW=''; CYAN=''; WHITE=''; NC=''
+fi
 
 msg_ok()   { echo -e "${GREEN}[OK]${NC} $*"; }
-msg_err()  { echo -e "${RED}[ERR]${NC} $*"; }
+msg_err()  { echo -e "${RED}[ERR]${NC} $*" >&2; }
 msg_warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
 msg_info() { echo -e "${CYAN}[INFO]${NC} $*"; }
+die()      { msg_err "$*"; exit 1; }
 
-log() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG_FILE"; }
+_logdir_init() { mkdir -p "$LOG_DIR" 2>/dev/null || true; }
+log() { _logdir_init; echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG_FILE" 2>/dev/null || true; }
 
-# ----------------------------------------------------------
-# Baca variabel env panel (DOMAIN, BOT_TOKEN, dst.)
-# ----------------------------------------------------------
-panel_env() {
-    [[ -f "$ENV_FILE" ]] || return 1
-    set -a
-    . "$ENV_FILE"
-    set +a
-    return 0
-}
-
+# ---------- Env panel ----------
 get_env() {  # get_env KEY [default]
-    local key="$1" def="${2:-}"
-    local val=""
+    local key="$1" def="${2:-}" val=""
     if [[ -f "$ENV_FILE" ]]; then
-        val=$(grep -E "^${key}=" "$ENV_FILE" | head -1 | cut -d'=' -f2-)
+        val=$(grep -m1 -E "^${key}=" "$ENV_FILE" 2>/dev/null | cut -d'=' -f2-)
     fi
     echo "${val:-$def}"
 }
 
-set_env() {  # set_env KEY VALUE
-    local key="$1" val="$2"
-    touch "$ENV_FILE"
-    if grep -qE "^${key}=" "$ENV_FILE" 2>/dev/null; then
-        sed -i "s|^${key}=.*|${key}=${val}|" "$ENV_FILE"
-    else
-        echo "${key}=${val}" >> "$ENV_FILE"
-    fi
+set_env() {  # set_env KEY VALUE  (aman untuk spasi, /, &, |, kutip)
+    local key="$1"; shift
+    local val="$*"
+    mkdir -p "$PANEL_DIR"
+    touch "$ENV_FILE"; chmod 600 "$ENV_FILE" 2>/dev/null || true
+    local tmp; tmp="$(mktemp "${TMPDIR:-/tmp}/.env.XXXXXX")"
+    awk -v k="$key" -v v="$val" '
+        BEGIN { done = 0 }
+        index($0, k "=") == 1 { if (!done) { print k "=" v; done = 1 } ; next }
+        { print }
+        END { if (!done) print k "=" v }
+    ' "$ENV_FILE" > "$tmp" && cat "$tmp" > "$ENV_FILE"
+    rm -f "$tmp"
 }
 
-# ----------------------------------------------------------
-# systemd ATAU fallback non-systemd (sandbox)
-# ----------------------------------------------------------
+del_env() {
+    [[ -f "$ENV_FILE" ]] || return 0
+    local tmp; tmp="$(mktemp "${TMPDIR:-/tmp}/.env.XXXXXX")"
+    grep -vE "^${1}=" "$ENV_FILE" > "$tmp" || true
+    cat "$tmp" > "$ENV_FILE"; rm -f "$tmp"
+}
+
+# ---------- Utilitas umum ----------
+have_cmd() { command -v "$1" >/dev/null 2>&1; }
+
 have_systemd() {
-    [[ -d /run/systemd/system ]] && command -v systemctl >/dev/null 2>&1
-}
-
-svc_run() {  # svc_run start|stop|restart|status NAME
-    local action="$1" name="$2"
-    if have_systemd; then
-        systemctl "$action" "$name"
-    else
-        case "$action" in
-            start)   "$PANEL_DIR/scripts/${name}.ctl" start ;;
-            stop)    "$PANEL_DIR/scripts/${name}.ctl" stop ;;
-            restart) "$PANEL_DIR/scripts/${name}.ctl" restart ;;
-            status)  "$PANEL_DIR/scripts/${name}.ctl" status ;;
-        esac
-    fi
-}
-
-# ----------------------------------------------------------
-# Database user
-# ----------------------------------------------------------
-db_init() {
-    mkdir -p "$PANEL_DIR" "$CONF_DIR"
-    [[ -f "$USER_DB" ]] || touch "$USER_DB"
-    chmod 600 "$USER_DB" "$ENV_FILE" 2>/dev/null
-}
-
-user_add() {  # user_add USER UUID PASS EXPIRY PROTO
-    echo "$1|$2|$3|$4|$5" >> "$USER_DB"
-}
-
-user_del() {  # user_del USER
-    sed -i "/^$1|/d" "$USER_DB"
-}
-
-user_exists() {
-    grep -qE "^$1\|" "$USER_DB" 2>/dev/null
-}
-
-user_list() {
-    cat "$USER_DB" 2>/dev/null
+    [[ -d /run/systemd/system ]] && have_cmd systemctl
 }
 
 uuid_gen() {
-    if command -v uuidgen >/dev/null 2>&1; then
-        uuidgen
+    if [[ -r /proc/sys/kernel/random/uuid ]]; then
+        cat /proc/sys/kernel/random/uuid
+    elif have_cmd uuidgen; then
+        uuidgen | tr 'A-Z' 'a-z'
     else
-        python3 -c 'import uuid; print(uuid.uuid4())'
+        # 32 hex -> format UUID v4 sederhana
+        local h; h=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+        printf '%s-%s-4%s-a%s-%s\n' "${h:0:8}" "${h:8:4}" "${h:13:3}" "${h:17:3}" "${h:20:12}"
     fi
 }
 
-pass_gen() {
-    head -c 12 /dev/urandom | base64 | tr -dc 'a-zA-Z0-9' | head -c 10
+pass_gen() {  # pass_gen [panjang]
+    local len="${1:-12}" out=""
+    while [[ ${#out} -lt $len ]]; do
+        out="$out$(od -An -N32 -tx1 /dev/urandom | tr -dc 'a-zA-Z0-9')"
+    done
+    echo "${out:0:$len}"
 }
 
-# ----------------------------------------------------------
-# Port & jaringan
-# ----------------------------------------------------------
-port_free() {  # port_free TCP_PORT
-    ! (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null
+is_epoch() { [[ "${1:-}" =~ ^[0-9]+$ ]]; }
+
+is_expired() {  # is_expired EPOCH
+    local e="${1:-0}"
+    is_epoch "$e" || return 1        # 0 / kosong = tanpa expiry
+    [[ "$e" -gt 0 && "$e" -le "$(date +%s)" ]]
+}
+
+fmt_exp() {  # fmt_exp EPOCH -> YYYY-MM-DD (atau "unlimited")
+    local e="${1:-0}"
+    if is_epoch "$e" && [[ "$e" -gt 0 ]]; then
+        date -d "@$e" '+%Y-%m-%d' 2>/dev/null || echo "$e"
+    else
+        echo "unlimited"
+    fi
+}
+
+urlenc() {  # urlenc STRING  -> percent-encode (path, komentar)
+    local s="$1" out="" c i
+    LC_ALL=C
+    for (( i=0; i<${#s}; i++ )); do
+        c="${s:$i:1}"
+        case "$c" in
+            [a-zA-Z0-9.~_-]) out+="$c" ;;
+            *) out+=$(printf '%%%02X' "'$c") ;;
+        esac
+    done
+    printf '%s' "$out"
+}
+
+b64() {  # b64 STRING  (tanpa newline)
+    base64 -w0 2>/dev/null || base64 | tr -d '\n'
+}
+
+json_esc() {  # json_esc STRING
+    local s="$1"
+    s="${s//\\/\\\\}"; s="${s//\"/\\\"}"
+    s="${s//$'\n'/\\n}"; s="${s//$'\r'/\\r}"; s="${s//$'\t'/\\t}"
+    printf '%s' "$s"
 }
 
 public_ip() {
-    curl -4 -s --max-time 8 ifconfig.me || curl -4 -s --max-time 8 api.ipify.org
+    local ip=""
+    ip=$(curl -4 -fsS --max-time 6 https://api.ipify.org 2>/dev/null) || true
+    [[ -z "$ip" ]] && ip=$(curl -4 -fsS --max-time 6 https://ifconfig.me 2>/dev/null) || true
+    [[ -z "$ip" ]] && ip=$(curl -4 -fsS --max-time 6 https://icanhazip.com 2>/dev/null | tr -d '\n') || true
+    echo "${ip:-unknown}"
 }
 
-# ----------------------------------------------------------
-# Telegram helper
-# ----------------------------------------------------------
-tg_send() {  # tg_send "pesan"
-    local bot="" chat=""
-    bot=$(get_env BOT_TOKEN); chat=$(get_env CHAT_ID)
+# ---------- Binary lokasi ----------
+xray_bin()    { if [[ -x "$NB/usr/local/bin/xray" ]]; then echo "$NB/usr/local/bin/xray"; else command -v xray 2>/dev/null || echo /usr/local/bin/xray; fi; }
+nginx_bin()   { command -v nginx 2>/dev/null || echo /usr/sbin/nginx; }
+dropbear_bin(){ command -v dropbear 2>/dev/null || echo /usr/sbin/dropbear; }
+
+# ---------- User DB ----------
+db_init() {
+    mkdir -p "$PANEL_DIR" "$CONF_DIR" "$RUN_DIR" "$BACKUP_DIR"
+    [[ -f "$USER_DB" ]] || : > "$USER_DB"
+    [[ -f "$ENV_FILE" ]] || : > "$ENV_FILE"
+    chmod 600 "$USER_DB" "$ENV_FILE" 2>/dev/null || true
+}
+
+user_exists() { grep -qE "^${1}\|" "$USER_DB" 2>/dev/null; }
+
+user_get() {  # user_get USER -> baris db
+    grep -m1 -E "^${1}\|" "$USER_DB" 2>/dev/null || true
+}
+
+user_add() {  # user_add USER UUID PASS EXPIRY PROTO
+    local u="$1" uuid="$2" pass="$3" exp="$4" proto="${5:-vless,vmess,trojan}"
+    db_init
+    echo "${u}|${uuid}|${pass}|${exp}|${proto}" >> "$USER_DB"
+}
+
+user_del() {  # user_del USER
+    [[ -f "$USER_DB" ]] || return 0
+    local tmp; tmp="$(mktemp "${TMPDIR:-/tmp}/.db.XXXXXX")"
+    grep -vE "^${1}\|" "$USER_DB" > "$tmp" || true
+    cat "$tmp" > "$USER_DB"; rm -f "$tmp"
+}
+
+user_expiry_set() {  # user_expiry_set USER EPOCH
+    local u="$1" e="$2" tmp
+    [[ -f "$USER_DB" ]] || return 1
+    tmp="$(mktemp "${TMPDIR:-/tmp}/.db.XXXXXX")"
+    awk -F'|' -v OFS='|' -v u="$u" -v e="$e" '$1==u{$4=e} {print}' "$USER_DB" > "$tmp" \
+        && cat "$tmp" > "$USER_DB"
+    rm -f "$tmp"
+}
+
+users_active() {  # cetak baris user yang belum expired
+    local u uuid pass exp proto
+    [[ -f "$USER_DB" ]] || return 0
+    while IFS='|' read -r u uuid pass exp proto; do
+        [[ -z "$u" ]] && continue
+        is_expired "$exp" && continue
+        echo "$u|$uuid|$pass|$exp|$proto"
+    done < "$USER_DB"
+}
+
+users_count_active() { users_active | grep -c . || true; }
+
+# ---------- Tabel route (SATU sumber kebenaran) ----------
+# proto|transport|path-atau-serviceName|port-internal|label
+route_table() {
+    local pv pm pt
+    pv="$(get_env PATH_VLESS /vless)"
+    pm="$(get_env PATH_VMESS /vmess)"
+    pt="$(get_env PATH_TROJAN /trojan)"
+    cat <<EOF
+vless|ws|${pv:-/vless}|10001|VLESS-WS
+vmess|ws|${pm:-/vmess}|10002|VMESS-WS
+trojan|ws|${pt:-/trojan}|10003|TROJAN-WS
+vless|httpupgrade|/vlessup|10004|VLESS-HTTPUpgrade
+vless|grpc|vless-grpc|10005|VLESS-gRPC
+vmess|grpc|vmess-grpc|10006|VMESS-gRPC
+trojan|grpc|trojan-grpc|10007|TROJAN-gRPC
+EOF
+}
+
+# ---------- Kontrol service (pidfile + kill, TANPA pkill) ----------
+pidfile() { echo "$RUN_DIR/${1}.pid"; }
+
+pid_alive() { [[ -n "${1:-}" ]] && kill -0 "$1" 2>/dev/null; }
+
+pid_from_file() {
+    local f; f="$(pidfile "$1")"
+    [[ -f "$f" ]] && cat "$f" 2>/dev/null || true
+}
+
+pid_write() { local f; f="$(pidfile "$1")"; mkdir -p "$RUN_DIR"; echo "$2" > "$f"; }
+pid_clear() { rm -f "$(pidfile "$1")" 2>/dev/null || true; }
+
+stop_pidfile() {  # stop_pidfile NAME  (kill lunak -> kill -9)
+    local name="$1" pid; pid="$(pid_from_file "$name")"
+    if [[ -z "$pid" ]]; then pid_clear "$name"; echo "stopped"; return 0; fi
+    if pid_alive "$pid"; then
+        kill "$pid" 2>/dev/null || true
+        local i
+        for i in $(seq 1 40); do
+            pid_alive "$pid" || break
+            sleep 0.25
+        done
+        if pid_alive "$pid"; then kill -9 "$pid" 2>/dev/null || true; sleep 0.3; fi
+    fi
+    pid_clear "$name"
+    echo "stopped"
+}
+
+_launch() {  # _launch NAME CMD...  -> start background, simpan pid
+    local name="$1"; shift
+    _logdir_init
+    nohup "$@" >>"$LOG_FILE" 2>&1 &
+    local pid=$!
+    sleep 0.5
+    if pid_alive "$pid"; then
+        pid_write "$name" "$pid"
+        echo "started (pid $pid)"
+        return 0
+    fi
+    msg_err "$name gagal start, cek $LOG_FILE"
+    return 1
+}
+
+_start_xray() {
+    if have_systemd; then systemctl start netmedia-xray 2>/dev/null || return 1; echo "started (systemd)"; return 0; fi
+    local pid; pid="$(pid_from_file xray)"
+    pid_alive "$pid" && { echo "already running (pid $pid)"; return 0; }
+    _launch xray "$(xray_bin)" run -c "$CONF_DIR/config.json"
+}
+_stop_xray() {
+    if have_systemd; then systemctl stop netmedia-xray 2>/dev/null || true; echo "stopped"; return 0; fi
+    stop_pidfile xray
+}
+_status_xray() {
+    if have_systemd; then systemctl is-active netmedia-xray 2>/dev/null || echo "inactive"; return 0; fi
+    local pid; pid="$(pid_from_file xray)"
+    if pid_alive "$pid"; then echo "running (pid $pid)"; else echo "stopped"; fi
+}
+
+_start_nginx() {
+    if have_systemd; then systemctl start nginx 2>/dev/null || return 1; echo "started (systemd)"; return 0; fi
+    if nginx_running; then echo "already running"; return 0; fi
+    _logdir_init
+    "$(nginx_bin)" -c "$NB/etc/nginx/nginx.conf" >>"$LOG_FILE" 2>&1 || {
+        msg_err "nginx gagal start, cek $LOG_FILE"; return 1; }
+    echo "started"
+}
+_stop_nginx() {
+    if have_systemd; then systemctl stop nginx 2>/dev/null || true; echo "stopped"; return 0; fi
+    "$(nginx_bin)" -s stop 2>/dev/null || true
+    stop_pidfile nginx
+}
+_status_nginx() {
+    if have_systemd; then systemctl is-active nginx 2>/dev/null || echo "inactive"; return 0; fi
+    nginx_running && echo "running" || echo "stopped"
+}
+nginx_running() {
+    local pid; pid="$(pid_from_file nginx)"
+    if pid_alive "$pid"; then return 0; fi
+    local f="$NB/run/nginx.pid"
+    [[ -f "$f" ]] && pid_alive "$(cat "$f" 2>/dev/null)" && return 0
+    return 1
+}
+
+_start_dropbear() {
+    if have_systemd; then systemctl start netmedia-dropbear 2>/dev/null || return 1; echo "started (systemd)"; return 0; fi
+    local pid; pid="$(pid_from_file dropbear)"
+    pid_alive "$pid" && { echo "already running (pid $pid)"; return 0; }
+    have_cmd dropbear || { msg_err "dropbear belum terpasang"; return 1; }
+    local key="$NB/etc/dropbear/dropbear_ecdsa_host_key"
+    [[ -f "$key" ]] || key="$NB/etc/dropbear/dropbear_rsa_host_key"
+    _launch dropbear dropbear -F -E -r "$key" -p "127.0.0.1:$(get_env PORT_DB 143)" -j -k
+}
+_stop_dropbear() {
+    if have_systemd; then systemctl stop netmedia-dropbear 2>/dev/null || true; echo "stopped"; return 0; fi
+    stop_pidfile dropbear
+}
+_status_dropbear() {
+    if have_systemd; then systemctl is-active netmedia-dropbear 2>/dev/null || echo "inactive"; return 0; fi
+    local pid; pid="$(pid_from_file dropbear)"
+    if pid_alive "$pid"; then echo "running (pid $pid)"; else echo "stopped"; fi
+}
+
+_start_bot() {
+    if have_systemd; then systemctl start netmedia-bot 2>/dev/null || return 1; echo "started (systemd)"; return 0; fi
+    local pid; pid="$(pid_from_file bot)"
+    pid_alive "$pid" && { echo "already running (pid $pid)"; return 0; }
+    _launch bot bash "$CODE_DIR/scripts/bot.sh"
+}
+_stop_bot() {
+    if have_systemd; then systemctl stop netmedia-bot 2>/dev/null || true; echo "stopped"; return 0; fi
+    stop_pidfile bot
+}
+_status_bot() {
+    if have_systemd; then systemctl is-active netmedia-bot 2>/dev/null || echo "inactive"; return 0; fi
+    local pid; pid="$(pid_from_file bot)"
+    if pid_alive "$pid"; then echo "running (pid $pid)"; else echo "stopped"; fi
+}
+
+svc() {  # svc start|stop|restart|status xray|nginx|dropbear|bot
+    local action="$1" name="$2"
+    case "$name" in
+        xray|nginx|dropbear|bot) : ;;
+        netmedia-xray) name="xray" ;;
+        netmedia-dropbear) name="dropbear" ;;
+        netmedia-bot) name="bot" ;;
+        *) msg_err "service tidak dikenal: $name"; return 1 ;;
+    esac
+    case "$action" in
+        start)   "_start_$name" ;;
+        stop)    "_stop_$name" ;;
+        restart) "_stop_$name" >/dev/null 2>&1; sleep 0.3; "_start_$name" ;;
+        status)  "_status_$name" ;;
+        *) msg_err "aksi tidak dikenal: $action"; return 1 ;;
+    esac
+}
+
+# ---------- Telegram ----------
+tg_enabled() {
+    [[ -n "$(get_env BOT_TOKEN '')" && -n "$(get_env CHAT_ID '')" ]]
+}
+
+tg_send() {  # tg_send "teks (HTML)"
+    local bot chat
+    bot="$(get_env BOT_TOKEN '')"; chat="$(get_env CHAT_ID '')"
     [[ -z "$bot" || -z "$chat" ]] && return 1
-    curl -s --max-time 10 "https://api.telegram.org/bot${bot}/sendMessage" \
-        -d chat_id="$chat" -d text="$1" -d parse_mode=HTML >/dev/null 2>&1
+    curl -fsS --max-time 12 "https://api.telegram.org/bot${bot}/sendMessage" \
+        --data-urlencode "chat_id=${chat}" \
+        --data-urlencode "text=$1" \
+        --data-urlencode "parse_mode=HTML" \
+        --data-urlencode "disable_web_page_preview=true" >/dev/null 2>&1
 }
 
-# ----------------------------------------------------------
-# Backup
-# ----------------------------------------------------------
-do_backup() {
-    local outdir="${1:-/root/backups}"
-    mkdir -p "$outdir"
-    local ts; ts=$(date +%Y%m%d-%H%M%S)
-    local f="$outdir/netmedia-backup-$ts.tar.gz"
-    tar -czf "$f" -C / "etc/netmedia-panel" 2>/dev/null && \
-        { log "backup ok: $f"; echo "$f"; return 0; }
+tg_doc() {  # tg_doc FILE [caption]
+    local bot chat
+    bot="$(get_env BOT_TOKEN '')"; chat="$(get_env CHAT_ID '')"
+    [[ -z "$bot" || -z "$chat" || ! -f "$1" ]] && return 1
+    curl -fsS --max-time 60 "https://api.telegram.org/bot${bot}/sendDocument" \
+        -F "chat_id=${chat}" -F "document=@$1" \
+        -F "caption=${2:-}" >/dev/null 2>&1
+}
+
+# ---------- Backup ----------
+do_backup() {  # do_backup [outdir] -> cetak path file
+    local outdir="${1:-$BACKUP_DIR}" ts f
+    mkdir -p "$PANEL_DIR" "$outdir"
+    ts="$(date +%Y%m%d-%H%M%S)"
+    f="$outdir/netmedia-backup-$ts.tar.gz"
+    tar -czf "$f" -C "$(dirname "$PANEL_DIR")" "$(basename "$PANEL_DIR")" 2>/dev/null || return 1
+    log "backup ok: $f"
+    echo "$f"
+}
+
+backup_prune() {  # backup_prune [hari]
+    local days="${1:-7}"
+    find "$BACKUP_DIR" -maxdepth 1 -name 'netmedia-backup-*.tar.gz' -mtime +"$days" -delete 2>/dev/null || true
+    find "$BACKUP_DIR" -maxdepth 1 -name 'netmedia-backup-*.tar.gz.enc' -mtime +"$days" -delete 2>/dev/null || true
+}
+
+# ---------- Reload konfigurasi ----------
+reload_xray() {  # regenerate config + restart, dengan validasi
+    local out; out="$(mktemp "${TMPDIR:-/tmp}/xray.XXXXXX")"
+    if ! bash "$CODE_DIR/lib/gen-xray.sh" > "$out" 2>/dev/null; then
+        msg_err "generate config gagal"; rm -f "$out"; return 1
+    fi
+    if ! xray_config_ok "$out"; then
+        msg_err "config Xray tidak valid, perubahan dibatalkan"
+        rm -f "$out"; return 1
+    fi
+    install -m 600 "$out" "$CONF_DIR/config.json"
+    rm -f "$out"
+    svc restart xray >/dev/null 2>&1 || true
+    log "config xray di-reload ($(users_count_active) user aktif)"
+    return 0
+}
+
+xray_config_ok() {  # xray_config_ok FILE
+    local f="$1" xb
+    xb="$(xray_bin)"
+    if [[ -x "$xb" ]]; then
+        "$xb" -test -c "$f" >/dev/null 2>&1
+        return $?
+    fi
+    # tanpa binary xray: minimal cek brace & key wajib
+    local in out
+    in=$(tr -cd '{' < "$f" | wc -c); out=$(tr -cd '}' < "$f" | wc -c)
+    [[ "$in" == "$out" ]] && grep -q '"inbounds"' "$f" && grep -q '"outbounds"' "$f"
+}
+
+reload_nginx() {
+    local conf="$NB/etc/nginx/sites-available/netmedia"
+    bash "$CODE_DIR/lib/gen-nginx.sh" > "$conf.tmp" 2>/dev/null || { msg_err "generate nginx gagal"; return 1; }
+    if "$(nginx_bin)" -t -c "$NB/etc/nginx/nginx.conf" >/dev/null 2>&1; then
+        mv "$conf.tmp" "$conf"
+        if have_systemd; then systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null || true
+        else "$(nginx_bin)" -s reload 2>/dev/null || true; fi
+        log "nginx di-reload"
+        return 0
+    fi
+    mv "$conf.tmp" "$conf"
+    msg_err "nginx -t gagal, cek $conf"
     return 1
 }

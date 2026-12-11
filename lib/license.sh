@@ -1,41 +1,35 @@
 #!/usr/bin/env bash
 # ============================================================
 #  NETMEDIA-PanelXray — lib/license.sh
-#  Validasi username/password installer.
-#  - Username BAKE   : katsuki (wajib sama, case-insensitive)
-#  - Password        : opsional, dicek jika LICENSE_HASH ter-set
+#  Validasi password installer.
+#  * Password bake bawaan: base64 di bawah (decode saat runtime)
+#  * Jika admin mengganti via menu, hash SHA-256 disimpan di
+#    LICENSE_PASS dan bake default tidak berlaku lagi.
 # ============================================================
 
-BAKE_USER="katsuki"
+LICENSE_BAKE_PASS_B64="a2F0c3VraQ=="
 
-license_check() {
-    local input_user="$1" input_pass="$2"
-    local auth_user auth_hash
+license_hash() {  # license_hash STRING -> sha256 hex
+    printf '%s' "$1" | sha256sum | awk '{print $1}'
+}
 
-    # Username wajib cocok dengan bake user
-    if [[ "${input_user,,}" != "${BAKE_USER}" ]]; then
+license_bake_pass() {
+    printf '%s' "$LICENSE_BAKE_PASS_B64" | base64 -d 2>/dev/null || printf '%s' "$LICENSE_BAKE_PASS_B64" | python3 -c 'import sys,base64; sys.stdout.write(base64.b64decode(sys.stdin.read()).decode())'
+}
+
+license_check() {  # license_check INPUT_PASSWORD -> 0 jika valid
+    local input_pass="$1" stored bake
+    [[ -z "$input_pass" ]] && return 1
+    stored="$(get_env LICENSE_PASS "")"
+    if [[ -n "$stored" ]]; then
+        [[ "$stored" == "$(license_hash "$input_pass")" ]] && return 0
         return 1
     fi
-
-    # Password dicek hanya jika hash sudah di-set
-    auth_hash=$(get_env LICENSE_HASH "")
-    if [[ -n "$auth_hash" ]]; then
-        local calc
-        calc=$(printf '%s' "$input_pass" | sha256sum | awk '{print $1}')
-        [[ "$calc" == "$auth_hash" ]] || return 1
-    fi
-    return 0
+    bake="$(license_bake_pass)"
+    [[ "$input_pass" == "$bake" ]]
 }
 
-license_required() {
-    # Selalu butuh validasi (karena bake user aktif)
-    return 0
-}
-
-license_set() {  # license_set PASSWORD
-    local h
-    h=$(printf '%s' "$1" | sha256sum | awk '{print $1}')
-    set_env LICENSE_USER "${BAKE_USER}"
-    set_env LICENSE_HASH "$h"
-    log "license user di-set: ${BAKE_USER}"
+license_set() {  # license_set PASSWORD_BARU (simpan hash, bukan plain)
+    set_env LICENSE_PASS "$(license_hash "$1")"
+    log "password lisensi installer diubah"
 }
