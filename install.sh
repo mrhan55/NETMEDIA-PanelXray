@@ -41,7 +41,6 @@ have_cmd curl || die "curl dibutuhkan (apt-get install -y curl)."
 
 banner
 msg_info "Mulai instalasi NETMEDIA-PanelXray..."
-set -x
 
 # ----------------------------------------------------------
 # 1. Lisensi installer (password wajib)
