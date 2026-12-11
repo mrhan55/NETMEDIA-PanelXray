@@ -1,0 +1,5 @@
+*.tar.gz.enc
+/conf/config.json
+/conf/env
+*.log
+backups/
