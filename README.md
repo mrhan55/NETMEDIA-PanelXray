@@ -22,7 +22,7 @@ sudo -i
 bash <(curl -sL https://raw.githubusercontent.com/mrhan55/NETMEDIA-PanelXray/refs/heads/main/install.sh)
 ```
 Selama instalasi, Anda akan diminta:
-1. Password installer (default: `katsuki`)
+1. Password installer (default: `*******`)
 2. Domain (misal: `publik.example.com`)
 3. Mode TLS (1: TLS only, 2: non‑TLS only, 3: keduanya)
 4. Cloudflare API Token (opsional, untuk wildcard cert)
