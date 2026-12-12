@@ -396,6 +396,44 @@ svc() {  # svc start|stop|restart|status xray|nginx|dropbear|bot
     esac
 }
 
+# Port yang sedang listen oleh sebuah service (butuh ss).
+svc_ports() {  # svc_ports NAME
+    local pid; pid="$(pid_from_file "${1:-}")"
+    [[ -n "$pid" ]] || return 0
+    have_cmd ss || return 0
+    ss -ltnp 2>/dev/null | awk -v p="pid=${pid}," 'index($0,p){n=split($4,a,":"); print a[n]}' \
+        | sort -un | paste -sd, - 2>/dev/null || true
+}
+
+# Laporan status layanan (plain text, dipakai menu 5 dan bot).
+service_report() {
+    local pair name label st pid ports
+    for pair in xray:Xray nginx:Nginx dropbear:Dropbear bot:Bot; do
+        name="${pair%%:*}"; label="${pair#*:}"
+        st="$(svc status "$name" 2>/dev/null || echo '-')"
+        pid="$(pid_from_file "$name")"
+        ports="$(svc_ports "$name")"
+        printf "%-10s : %s" "$label" "$st"
+        [[ -n "$pid" ]] && printf "  pid %s" "$pid"
+        [[ -n "$ports" ]] && printf "  port %s" "$ports"
+        printf "\n"
+    done
+}
+
+# Ringkasan vnstat: daemon + trafik hari ini.
+vnstat_report() {
+    if ! have_cmd vnstat; then
+        echo "vnstat    : tidak terpasang (apt-get install -y vnstat vnstati)"
+        return 0
+    fi
+    if have_cmd pgrep && pgrep -x vnstatd >/dev/null 2>&1; then
+        echo "vnstatd   : running (pid $(pgrep -x vnstatd | head -1))"
+    else
+        echo "vnstatd   : stopped (trafik harian tidak bertambah)"
+    fi
+    vnstat --oneline 2>/dev/null || true
+}
+
 # ---------- Telegram ----------
 tg_enabled() {
     [[ -n "$(get_env BOT_TOKEN '')" && -n "$(get_env CHAT_ID '')" ]]

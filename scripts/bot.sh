@@ -13,6 +13,7 @@
 set -uo pipefail
 BASE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$BASE/lib/common.sh"
+[[ -f "$BASE/lib/bot-menu.sh" ]] && . "$BASE/lib/bot-menu.sh"
 
 BOT="$(get_env BOT_TOKEN '')"
 ADMIN_CHAT="$(get_env CHAT_ID '')"
@@ -21,13 +22,39 @@ ADMIN_CHAT="$(get_env CHAT_ID '')"
 API="https://api.telegram.org/bot${BOT}"
 OFFSET=0
 
-send() {  # send CHAT_ID TEXT
-    local chat="$1" text="$2"
-    curl -fsS --max-time 12 "$API/sendMessage" \
-        --data-urlencode "chat_id=$chat" \
-        --data-urlencode "text=$text" \
-        --data-urlencode "parse_mode=HTML" \
-        --data-urlencode "disable_web_page_preview=true" >/dev/null 2>&1
+send() {  # send CHAT_ID TEXT [REPLY_MARKUP_JSON]
+    local chat="$1" text="$2" kb="${3:-}" args
+    args=(--data-urlencode "chat_id=$chat"
+          --data-urlencode "text=$text"
+          --data-urlencode "parse_mode=HTML"
+          --data-urlencode "disable_web_page_preview=true")
+    [[ -n "$kb" ]] && args+=(--data-urlencode "reply_markup=$kb")
+    curl -fsS --max-time 12 "$API/sendMessage" "${args[@]}" >/dev/null 2>&1
+}
+
+edit_menu() {  # edit_menu CHAT MSG_ID TEXT [REPLY_MARKUP_JSON]
+    local chat="$1" mid="$2" text="$3" kb="${4:-}" args
+    args=(--data-urlencode "chat_id=$chat"
+          --data-urlencode "message_id=$mid"
+          --data-urlencode "text=$text"
+          --data-urlencode "parse_mode=HTML"
+          --data-urlencode "disable_web_page_preview=true")
+    [[ -n "$kb" ]] && args+=(--data-urlencode "reply_markup=$kb")
+    curl -fsS --max-time 12 "$API/editMessageText" "${args[@]}" >/dev/null 2>&1
+}
+
+answer_cb() {  # answer_cb CALLBACK_ID [TEXT]
+    local id="$1" text="${2:-}"
+    [[ -z "$id" ]] && return 0
+    curl -fsS --max-time 10 "$API/answerCallbackQuery" \
+        --data-urlencode "callback_query_id=$id" \
+        --data-urlencode "text=$text" >/dev/null 2>&1 || true
+}
+
+set_commands() {
+    type bot_commands_json >/dev/null 2>&1 || return 0
+    curl -fsS --max-time 10 "$API/setMyCommands" \
+        --data-urlencode "commands=$(bot_commands_json)" >/dev/null 2>&1 || true
 }
 
 send_file() {  # send_file CHAT_ID FILE [caption]
@@ -36,7 +63,9 @@ send_file() {  # send_file CHAT_ID FILE [caption]
         -F "chat_id=$chat" -F "document=@$file" -F "caption=$cap" >/dev/null 2>&1
 }
 
-# Parser update telegram: cetak "update_id|chat_id|text" per baris.
+# Parser update telegram:
+#   msg|update_id|chat_id|text
+#   cb|update_id|chat_id|message_id|callback_id|data
 parse_updates() {
     local raw="$1"
     if have_cmd python3; then
@@ -47,18 +76,25 @@ try:
 except Exception:
     sys.exit(0)
 for u in data.get("result", []) or []:
+    uid = u.get("update_id", 0)
+    cb = u.get("callback_query")
+    if cb:
+        msg = cb.get("message") or {}
+        chat = (msg.get("chat") or {}).get("id", "")
+        print("cb|%s|%s|%s|%s|%s" % (uid, chat, msg.get("message_id", ""), cb.get("id", ""), cb.get("data", "")))
+        continue
     m = u.get("message") or u.get("channel_post") or {}
-    text = m.get("text") or ""
+    text = (m.get("text") or "").replace("\n", " ")
     chat = (m.get("chat") or {}).get("id", "")
-    print(str(u.get("update_id",0)) + "|" + str(chat) + "|" + text)'
+    print("msg|%s|%s|%s" % (uid, chat, text))'
     else
-        # fallback grep: asumsi 1 update per respons, format sederhana
+        # fallback grep: hanya pesan teks, 1 update per respons
         printf '%s' "$raw" | grep -o '"update_id":[0-9]*' | head -1 | cut -d: -f2 \
             | while read -r uid; do
                 local chat text
                 chat=$(printf '%s' "$raw" | grep -o '"chat":{"id":[0-9-]*' | head -1 | sed 's/.*://')
                 text=$(printf '%s' "$raw" | grep -o '"text":"[^"]*"' | head -1 | sed 's/"text":"//; s/"$//')
-                echo "${uid}|${chat}|${text}"
+                echo "msg|${uid}|${chat}|${text}"
               done
     fi
 }
@@ -182,14 +218,51 @@ User aktif: $(users_count_active)"
     [[ -n "$resp" ]] && send "$chat" "$resp"
 }
 
+set_commands
 echo "Bot NETMEDIA-PanelXray jalan. Long-polling..."
 while true; do
     RAW="$(curl -fsS --max-time 45 "$API/getUpdates?offset=$((OFFSET+1))&timeout=30" 2>/dev/null || echo '{"result":[]}')"
     while IFS= read -r line; do
         [[ -z "$line" ]] && continue
-        uid="$(echo "$line" | cut -d'|' -f1)"
+        kind="${line%%|*}"
+        if [[ "$kind" == "cb" ]]; then
+            # cb|update_id|chat|message_id|callback_id|data
+            IFS='|' read -r _ uid chat mid cbq data <<< "$line"
+            [[ "$uid" =~ ^[0-9]+$ ]] && OFFSET="$uid"
+            if [[ -n "$ADMIN_CHAT" && "$chat" != "$ADMIN_CHAT" ]]; then
+                answer_cb "$cbq" ""
+                continue
+            fi
+            answer_cb "$cbq" ""
+            bot_cb "$data"
+            if [[ -n "$CB_FILE" && -f "$CB_FILE" ]]; then
+                send_file "$chat" "$CB_FILE" "$CB_TEXT"
+            elif ! edit_menu "$chat" "$mid" "$CB_TEXT" "$CB_KB"; then
+                send "$chat" "$CB_TEXT" "$CB_KB"
+            fi
+            continue
+        fi
+        # msg|update_id|chat|text
+        IFS='|' read -r _ uid chat text <<< "$line"
         [[ "$uid" =~ ^[0-9]+$ ]] && OFFSET="$uid"
-        handle_cmd "$line"
+        [[ -n "$ADMIN_CHAT" && "$chat" != "$ADMIN_CHAT" ]] && continue
+        cb="$(bot_reply_to_cb "$text")"
+        if [[ -n "$cb" ]]; then
+            bot_cb "$cb"
+            send "$chat" "$CB_TEXT" "$CB_KB"
+            continue
+        fi
+        if [[ "$text" != /* ]] && bstate_get | grep -q '^add|'; then
+            if bot_wizard_add "$text"; then
+                send "$chat" "$CB_TEXT" "$CB_KB"
+                continue
+            fi
+        fi
+        if [[ "$text" == "/start" || "$text" == "/menu" ]]; then
+            send "$chat" "$(bot_text_main)" "$(reply_main)"
+            continue
+        fi
+        handle_cmd "$uid|$chat|$text"
     done < <(parse_updates "$RAW")
     sleep 1
 done

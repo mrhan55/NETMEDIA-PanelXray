@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+# ============================================================
+#  NETMEDIA-PanelXray - lib/bot-menu.sh
+#  Menu bot Telegram: Reply Keyboard, Command Menu, Inline Keyboard.
+# ============================================================
+
+# Hasil handler: CB_TEXT (HTML), CB_KB (JSON keyboard), CB_FILE
+CB_TEXT=""; CB_KB=""; CB_FILE=""
+
+html_escape() {  # html_escape TEXT -> aman untuk parse_mode=HTML
+    local s="${1:-}"
+    s="${s//&/&amp;}"
+    s="${s//</&lt;}"
+    s="${s//>/&gt;}"
+    printf '%s' "$s"
+}
+
+# ---------- State wizard per admin (file kecil, aman restart bot) ----------
+bstate_file() { printf '%s/bot_state_%s' "$RUN_DIR" "${ADMIN_CHAT:-0}"; }
+bstate_set()   { printf '%s' "${1:-}" > "$(bstate_file)" 2>/dev/null || true; }
+bstate_get()   { [[ -f "$(bstate_file)" ]] && cat "$(bstate_file)" 2>/dev/null || true; }
+bstate_clear() { rm -f "$(bstate_file)" 2>/dev/null || true; }
+
+# ---------- Builder inline keyboard (JSON) ----------
+_KB_ROWS=()
+kb_new() { _KB_ROWS=(); }
+kb_btn() {  # kb_btn LABEL CALLBACK_DATA
+    local l="${1//\"/\\\"}" d="${2//\"/\\\"}"
+    printf '{"text":"%s","callback_data":"%s"}' "$l" "$d"
+}
+kb_row() {  # kb_row BUTTON_JSON [BUTTON_JSON ...]
+    local r="" b
+    for b in "$@"; do r+="${r:+,}$b"; done
+    _KB_ROWS+=("[$r]")
+}
+kb_out() {
+    local IFS=,
+    printf '{"inline_keyboard":[%s]}' "${_KB_ROWS[*]}"
+}
+
+# ---------- Pustaka keyboard ----------
+kb_bugs() {  # kb_bugs PREFIX BACK_CB  -> tombol tiap bug + polos + kembali
+    local prefix="$1" back="$2" id name typ host bspec r
+    kb_new
+    r=""
+    r+="$(kb_btn "0 config polos" "${prefix}0"),"
+    while IFS='|' read -r id name typ host _ _ _ _ _ bspec; do
+        [[ -z "$id" ]] && continue
+        r+="$(kb_btn "$name" "${prefix}${id}"),"
+    done < "$BUG_DB"
+    r+="$(kb_btn "⬅️ Kembali" "$back")"
+    IFS=, read -ra _PARTS <<< "$r"
+    local row=() i=0
+    for ((i=0; i<${#_PARTS[@]}; i+=2)); do
+        row=("${_PARTS[i]}")
+        (( i+1 < ${#_PARTS[@]} )) && row+=("${_PARTS[i+1]}")
+        kb_row "${row[@]}"
+    done
+    kb_out
+}
+
+kb_users() {  # kb_users PREFIX PAGE NAV_CB BACK_CB [PER_PAGE]
+    local prefix="$1" page="$2" nav="$3" back="$4" per="${5:-8}"
+    local u exp pt total start end i=0 b r
+    kb_new
+    total="$(users_active | grep -c . || true)"
+    start=$(( page * per )); end=$(( start + per ))
+    r=""
+    while IFS='|' read -r u _ _ exp pt; do
+        [[ -z "$u" ]] && continue
+        (( i < start )) && { i=$((i+1)); continue; }
+        (( i >= end )) && break
+        b="$(kb_btn "👤 $u" "${prefix}${u}")"
+        if (( (i - start) % 2 == 0 )); then r="$b"; else r+=",$b"; kb_row "$r"; r=""; fi
+        i=$((i+1))
+    done < <(users_active)
+    [[ -n "$r" ]] && kb_row "$r"
+    if (( start > 0 )); then
+        kb_row "$(kb_btn "⬅️ Halaman" "${nav}:$((page-1))")" "$(kb_btn "Kembali" "$back")"
+    else
+        kb_row "$(kb_btn "Kembali" "$back")"
+    fi
+    (( end < total )) && kb_row "$(kb_btn "Halaman ➡️" "${nav}:$((page+1))")"
+    kb_out
+}
+
+# ---------- Teks menu ----------
+bot_text_main() {
+    printf '%s\n' "<b>NETMEDIA PanelXray</b>" "Pilih menu di bawah, atau ketik /help."
+}
+reply_main() {
+    printf '%s' '{"keyboard":[["👤 User","🐛 Generate"],["📊 Status","💾 Backup"]],"resize_keyboard":true,"is_persistent":true}'
+}
+bot_commands_json() {
+    printf '%s' '{"commands":[
+{"command":"start","description":"Menu utama"},
+{"command":"menu","description":"Menu utama"},
+{"command":"list","description":"Daftar user"},
+{"command":"add","description":"Tambah akun: /add USER PASS HARI"},
+{"command":"info","description":"Info akun: /info USER"},
+{"command":"del","description":"Hapus akun: /del USER"},
+{"command":"bug","description":"Kelola bug/addon"},
+{"command":"status","description":"Status layanan panel"},
+{"command":"traffic","description":"Trafik per user"},
+{"command":"backup","description":"Backup database"},
+{"command":"restart","description":"Restart layanan"},
+{"command":"help","description":"Bantuan"}]}'
+}
+
+kb_main() {
+    kb_new
+    kb_row "$(kb_btn "👤 User" "u")" "$(kb_btn "🐛 Generate akun" "g")"
+    kb_row "$(kb_btn "📊 Status" "st")" "$(kb_btn "💾 Backup" "bk")"
+    kb_row "$(kb_btn "📈 Trafik" "tr")"
+    kb_out
+}
+
+bot_gen_links() {  # bot_gen_links USER BUGID  (0 = polos, kosong = aktif)
+    local u="$1" bid="${2:-}" args=()
+    if [[ "$bid" == "0" ]]; then args=(--bug "")
+    elif [[ -n "$bid" ]]; then args=(--bug "$bid")
+    fi
+    bash "$CODE_DIR/lib/gen-links.sh" "$u" "${args[@]+"${args[@]}"}" --raw 2>/dev/null
+}
+
+bot_status_text() {
+    { service_report; echo; vnstat_report; } | html_escape
+}
+
+kb_status() {
+    kb_new
+    kb_row "$(kb_btn "🔄 Refresh" "st")"
+    kb_row "$(kb_btn "↻ Xray" "rs:xray")" "$(kb_btn "↻ Nginx" "rs:nginx")"
+    kb_row "$(kb_btn "↻ Bot" "rs:bot")" "$(kb_btn "↻ Dropbear" "rs:dropbear")"
+    kb_row "$(kb_btn "⬅️ Kembali" "main")"
+    kb_out
+}
+
+bot_cb() {  # bot_cb CALLBACK_DATA -> isi CB_TEXT/CB_KB/CB_FILE
+    local data="$1" u="" bid="" page=""
+    CB_TEXT=""; CB_KB=""; CB_FILE=""
+
+    case "$data" in
+        main)
+            CB_TEXT="$(bot_text_main)"; CB_KB="$(kb_main)" ;;
+        u)
+            CB_TEXT="<b>User</b>$(printf '\n')Pilih aksi:"
+            kb_new
+            kb_row "$(kb_btn "📋 List semua" "ul")" "$(kb_btn "➕ Tambah akun" "ua")"
+            kb_row "$(kb_btn "🔗 Info / generate" "ui:0")" "$(kb_btn "🗑 Hapus" "dl:0")"
+            kb_row "$(kb_btn "⬅️ Kembali" "main")"
+            CB_KB="$(kb_out)" ;;
+        ul)
+            CB_TEXT="<b>User aktif ($(users_count_active))</b>$(printf '\n')"
+            local uu ex pt
+            while IFS='|' read -r uu _ _ ex pt; do
+                [[ -z "$uu" ]] && continue
+                is_expired "$ex" && continue
+                CB_TEXT+="• $(html_escape "$uu") - $(fmt_exp "$ex") - $(html_escape "$pt")"$'\n'
+            done < "$USER_DB"
+            CB_TEXT+=$'\n'"<b>Semua user:</b>"$'\n'
+            while IFS='|' read -r uu _ _ ex pt; do
+                [[ -z "$uu" ]] && continue
+                is_expired "$ex" && CB_TEXT+="• $(html_escape "$uu") - expired $(fmt_exp "$ex")"$'\n'
+            done < "$USER_DB"
+            kb_new; kb_row "$(kb_btn "⬅️ Kembali" "u")"; CB_KB="$(kb_out)" ;;
+        ua)
+            CB_TEXT="<b>Tambah akun</b>$(printf '\n')Pilih bug yang mau ditempel (0 = config polos):"
+            CB_KB="$(kb_bugs "ab:" "u")" ;;
+        ab:*)
+            bid="${data#ab:}"
+            bstate_set "add|$bid"
+            CB_TEXT="<b>Tambah akun + bug #$(html_escape "$bid")</b>$(printf '\n')Kirim: <code>USER PASS DAY</code>$(printf '\n')Contoh: <code>budi rahasia 30</code>"
+            kb_new; kb_row "$(kb_btn "❌ Batal" "u")"; CB_KB="$(kb_out)" ;;
+        g)
+            CB_TEXT="<b>Generate akun baru</b>$(printf '\n')Pilih bug (0 = polos):"
+            CB_KB="$(kb_bugs "ab:" "main")" ;;
+        ui:*|up:*)
+            page="${data#*:}"
+            CB_TEXT="<b>Pilih user</b> (halaman $(( page + 1 ))):"
+            CB_KB="$(kb_users "i:" "$page" "up" "u")" ;;
+        i:*)
+            u="${data#i:}"
+            if ! user_exists "$u"; then
+                CB_TEXT="User $(html_escape "$u") tidak ada."
+                kb_new; kb_row "$(kb_btn "⬅️ Kembali" "ui:0")"; CB_KB="$(kb_out)"
+            else
+                local line ex pt
+                line="$(user_get "$u")"
+                IFS='|' read -r _ _ _ ex pt <<< "$line"
+                CB_TEXT="<b>$(html_escape "$u")</b>$(printf '\n')Expiry: $(fmt_exp "$ex")$(printf '\n')Protokol: $(html_escape "$pt")"
+                kb_new
+                kb_row "$(kb_btn "🔗 Generate config" "gb:$u")"
+                kb_row "$(kb_btn "🗑 Hapus user" "dx:$u")"
+                kb_row "$(kb_btn "⬅️ Kembali" "ui:0")"
+                CB_KB="$(kb_out)"
+            fi ;;
+        gb:*)
+            u="${data#gb:}"
+            CB_TEXT="<b>Generate config: $(html_escape "$u")</b>$(printf '\n')Pilih bug:"
+            CB_KB="$(kb_bugs "gx:$u:" "i:$u")" ;;
+        gx:*:*)
+            u="${data#gx:}"; u="${u%%:*}"; bid="${data##*:}"
+            local links; links="$(bot_gen_links "$u" "$bid")"
+            if [[ -n "$links" ]]; then
+                CB_TEXT="<b>Config $(html_escape "$u") (bug #$(html_escape "$bid"))</b>"$'\n'"<pre>$(html_escape "$links")</pre>"
+            else
+                CB_TEXT="Gagal generate config untuk $(html_escape "$u")."
+            fi
+            kb_new; kb_row "$(kb_btn "🔁 Bug lain" "gb:$u")" "$(kb_btn "⬅️ Kembali" "i:$u")"; CB_KB="$(kb_out)" ;;
+        dl:*|dp:*)
+            page="${data#*:}"
+            CB_TEXT="<b>Hapus user</b> - pilih user:"
+            CB_KB="$(kb_users "dx:" "$page" "dp" "u")" ;;
+        dx:*)
+            u="${data#dx:}"
+            CB_TEXT="Yakin hapus <b>$(html_escape "$u")</b>?"
+            kb_new; kb_row "$(kb_btn "✅ Ya, hapus" "dy:$u")" "$(kb_btn "❌ Batal" "i:$u")"; CB_KB="$(kb_out)" ;;
+        dy:*)
+            u="${data#dy:}"
+            user_del "$u"; userdel "$u" 2>/dev/null || true
+            reload_xray >/dev/null 2>&1 || true
+            CB_TEXT="User $(html_escape "$u") dihapus."
+            kb_new; kb_row "$(kb_btn "⬅️ Kembali" "u")"; CB_KB="$(kb_out)" ;;
+        st)
+            CB_TEXT="<b>Status layanan</b>"$'\n'"<pre>$(bot_status_text)</pre>"
+            CB_KB="$(kb_status)" ;;
+        rs:*)
+            u="${data#rs:}"
+            svc restart "$u" >/dev/null 2>&1 || true
+            CB_TEXT="<b>Status layanan</b> (setelah restart $u)"$'\n'"<pre>$(bot_status_text)</pre>"
+            CB_KB="$(kb_status)" ;;
+        bk)
+            local f; f="$(do_backup)"
+            if [[ -n "$f" && -f "$f" ]]; then
+                CB_FILE="$f"; CB_TEXT="Backup $(date '+%F %T')"
+                backup_prune 7
+            else
+                CB_TEXT="Backup gagal."
+            fi
+            kb_new; kb_row "$(kb_btn "⬅️ Kembali" "main")"; CB_KB="$(kb_out)" ;;
+        tr)
+            CB_TEXT="<b>Trafik per user</b>"$'\n'
+            local tu up down
+            while IFS='|' read -r tu _ _ _ _; do
+                [[ -z "$tu" ]] && continue
+                IFS='|' read -r up down <<< "$(user_traffic "$tu")"
+                CB_TEXT+="• $(html_escape "$tu"): ↑$(fmt_bytes "$up") ↓$(fmt_bytes "$down")"$'\n'
+            done < "$USER_DB"
+            [[ "$CB_TEXT" == *"•"* ]] || CB_TEXT+="Belum ada pemakaian tercatat."
+            kb_new; kb_row "$(kb_btn "⬅️ Kembali" "main")"; CB_KB="$(kb_out)" ;;
+        *)
+            CB_TEXT="Menu tidak dikenal."; CB_KB="$(kb_main)" ;;
+    esac
+    return 0
+}
+
+# ---------- Reply keyboard -> callback ----------
+bot_reply_to_cb() {  # bot_reply_to_cb TEXT -> cetak callback data (kosong jika bukan tombol)
+    case "${1:-}" in
+        "👤 User")     echo "u" ;;
+        "🐛 Generate") echo "g" ;;
+        "📊 Status")   echo "st" ;;
+        "💾 Backup")   echo "bk" ;;
+        *)             echo "" ;;
+    esac
+}
+
+# ---------- Wizard tambah akun (setelah pilih bug) ----------
+bot_wizard_add() {  # bot_wizard_add "USER PASS DAY" -> CB_TEXT/CB_KB
+    local text="$1" state bid name pass days exp links out
+    state="$(bstate_get)"
+    [[ "$state" == add\|* ]] || return 1
+    bid="${state#add|}"
+    # shellcheck disable=SC2086
+    set -- $text
+    if (( $# < 3 )); then
+        CB_TEXT="Format: <code>USER PASS DAY</code> (contoh: <code>budi rahasia 30</code>)"
+        kb_new; kb_row "$(kb_btn "❌ Batal" "u")"; CB_KB="$(kb_out)"
+        return 0
+    fi
+    name="$1"; pass="$2"; days="$3"
+    if user_exists "$name"; then
+        CB_TEXT="User $(html_escape "$name") sudah ada. Pakai nama lain."
+        kb_new; kb_row "$(kb_btn "❌ Batal" "u")"; CB_KB="$(kb_out)"
+        return 0
+    fi
+    exp="$(expiry_from_days "$days")"
+    user_add "$name" "$(uuid_gen)" "$pass" "$exp" "vless,vmess,trojan"
+    if [[ "${NETMEDIA_DRY_RUN:-0}" != "1" ]]; then
+        bash "$CODE_DIR/scripts/add-ssh-user.sh" "$name" "$pass" "$days" >/dev/null 2>&1 || true
+    fi
+    reload_xray >/dev/null 2>&1 || true
+    links="$(bot_gen_links "$name" "$bid")"
+    out="<b>Akun dibuat: $(html_escape "$name")</b>"$'\n'
+    out+="Expiry: $(fmt_exp "$exp")  Bug: #$(html_escape "$bid")"$'\n'
+    if [[ -n "$links" ]]; then out+="<pre>$(html_escape "$links")</pre>"
+    else out+="Gagal generate link, cek panel."
+    fi
+    CB_TEXT="$out"
+    kb_new; kb_row "$(kb_btn "👤 Menu user" "u")" "$(kb_btn "🏠 Menu utama" "main")"; CB_KB="$(kb_out)"
+    bstate_clear
+    return 0
+}

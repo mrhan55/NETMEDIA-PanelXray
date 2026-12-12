@@ -165,10 +165,42 @@ msg_info "Install dependensi (best-effort)..."
 if have_cmd apt-get; then
     apt-get update -y >/dev/null 2>&1 || true
     apt-get install -y curl wget unzip openssl cron ca-certificates \
-        nginx dropbear-bin dropbear qrencode bc \
+        nginx dropbear-bin dropbear qrencode bc vnstat vnstati \
         >/dev/null 2>&1 || msg_warn "Sebagian paket gagal terpasang (normal di sandbox), lanjut."
 fi
 have_cmd unzip || msg_warn "unzip tidak ada — instalasi Xray bisa gagal."
+
+# ----------------------------------------------------------
+# 5b. vnstat: pastikan interface terpantau (tanpa intervensi manual)
+# ----------------------------------------------------------
+if have_cmd vnstat; then
+    IF_DEFAULT=""
+    if [[ -r /proc/net/route ]]; then
+        IF_DEFAULT="$(awk '$2 ~ /^[0-9A-Fa-f]{8}$/ && $1 !~ /^Iface/ {print $1; exit}' /proc/net/route 2>/dev/null)"
+    fi
+    [[ -z "$IF_DEFAULT" && -r /sys/class/net ]] && IF_DEFAULT="$(ls /sys/class/net 2>/dev/null | grep -v '^lo$' | head -1)"
+    [[ -z "$IF_DEFAULT" ]] && IF_DEFAULT="eth0"
+    VNDB="$(vnstat --showconfig 2>/dev/null | awk -F'"' '/DatabaseDir/ {print $2; exit}')"
+    VNDB="${VNDB:-/var/lib/vnstat}"
+    if [[ ! -e "$VNDB/$IF_DEFAULT" ]]; then
+        vnstat --add -i "$IF_DEFAULT" >/dev/null 2>&1 \
+            && msg_ok "vnstat memantau interface $IF_DEFAULT" \
+            || msg_warn "vnstat terpasang tapi interface $IF_DEFAULT gagal didaftarkan (trafik harian di menu 5 bisa kosong)."
+    else
+        msg_ok "vnstat sudah memantau interface $IF_DEFAULT"
+    fi
+    if have_cmd systemctl && systemctl restart vnstat >/dev/null 2>&1; then
+        :
+    elif have_cmd service; then
+        service vnstat restart >/dev/null 2>&1 || true
+    elif have_cmd vnstatd && ! pgrep -x vnstatd >/dev/null 2>&1; then
+        vnstatd --daemon >/dev/null 2>&1 || true
+    fi
+    have_cmd vnstatd && pgrep -x vnstatd >/dev/null 2>&1 \
+        || msg_warn "vnstatd tidak berjalan — data trafik tidak akan bertambah sampai daemon dinyalakan."
+else
+    msg_warn "vnstat tidak terpasang — trafik harian di menu 5 tidak tersedia."
+fi
 
 # ----------------------------------------------------------
 # 6. Xray core

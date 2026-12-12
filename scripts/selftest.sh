@@ -183,7 +183,31 @@ bug_del "$ID2"
 bug_del "$ID_WS"; bug_del "$ID_WC"
 
 echo
-echo "=== 8. Skrip lain: syntax bash ==="
+echo "=== 8. Bot Telegram: menu tombol, callback, wizard ==="
+. "$BASE/lib/bot-menu.sh"
+json_ok() { have_cmd python3 || return 1; printf '%s' "$1" | python3 -c 'import json,sys; json.load(sys.stdin)' >/dev/null 2>&1; }
+[[ "$(bot_reply_to_cb "👤 User")" == "u" ]] && ok "Reply Keyboard 'User' -> callback u" || bad "Reply Keyboard 'User' -> callback u"
+bot_cb "main"
+printf '%s' "$CB_TEXT" | grep -q 'NETMEDIA' && ok "menu utama: teks tampil" || bad "menu utama: teks tampil"
+json_ok "$CB_KB" && ok "menu utama: inline keyboard JSON valid" || bad "menu utama: inline keyboard JSON valid" "$CB_KB"
+B1="$(bug_add "bot-bug" ws "botws.test" "" "" "" 0)"
+bot_cb "ab:$B1"
+[[ "$(bstate_get)" == "add|$B1" ]] && ok "pilih bug: state wizard tersimpan" || bad "pilih bug: state wizard tersimpan" "$(bstate_get)"
+bot_wizard_add "wifi pass123 7"
+user_exists wifi && ok "wizard: user dibuat" || bad "wizard: user dibuat"
+printf '%s' "$CB_TEXT" | grep -q 'Akun dibuat' && ok "wizard: konfirmasi akun" || bad "wizard: konfirmasi akun"
+printf '%s' "$CB_TEXT" | grep -q 'botws.test' && ok "wizard: link memakai bug pilihan" || bad "wizard: link memakai bug pilihan"
+[[ -z "$(bstate_get)" ]] && ok "wizard: state dibersihkan" || bad "wizard: state dibersihkan"
+bot_cb "st"
+printf '%s' "$CB_TEXT" | grep -q 'Status layanan' && ok "status: laporan layanan" || bad "status: laporan layanan"
+printf '%s' "$CB_KB" | grep -q 'rs:xray' && ok "status: tombol restart" || bad "status: tombol restart"
+bot_cb "ui:0"
+printf '%s' "$CB_KB" | grep -q 'i:wifi' && ok "info: daftar user jadi tombol" || bad "info: daftar user jadi tombol"
+json_ok "$CB_KB" && ok "info: inline keyboard user JSON valid" || bad "info: inline keyboard user JSON valid" "$CB_KB"
+bug_del "$B1"; user_del wifi
+
+echo
+echo "=== 9. Skrip lain: syntax bash ==="
 for f in "$BASE"/install.sh "$BASE"/menu.sh "$BASE"/lib/*.sh "$BASE"/scripts/*.sh; do
     [[ -f "$f" ]] || continue
     if bash -n "$f" 2>"$T/syntax.err"; then ok "syntax $(basename "$f")"; else bad "syntax $(basename "$f")" "$(cat "$T/syntax.err")"; fi

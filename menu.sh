@@ -213,10 +213,9 @@ menu_info() {
 menu_status() {
     show_header
     echo -e "${WHITE}-- Status layanan --${NC}"
-    echo " Xray: $(svc status xray)"
-    echo " Nginx: $(svc status nginx)"
-    echo " Dropbear: $(svc status dropbear)"
-    echo " Bot Telegram: $(svc status bot)"
+    service_report
+    echo
+    vnstat_report
     echo
     echo -e "${WHITE}-- Trafik per user (API Xray) --${NC}"
     local u _ _ exp _ up down any=0
