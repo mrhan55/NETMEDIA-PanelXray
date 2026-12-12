@@ -64,18 +64,19 @@ menu_add() {
     echo -e "${WHITE}-- Tambah user baru --${NC}"
     read -rp " Username baru: " uname
     [[ -z "$uname" ]] && { pause; return; }
+    if ! valid_user_name "$uname"; then
+        msg_err "Username tidak valid (huruf kecil/angka/_/-, maks 32, mulai huruf atau _)."; pause; return
+    fi
     if user_exists "$uname"; then
         msg_err "User $uname sudah ada."; pause; return
     fi
     read -rp " Password SSH: " pass
-    [[ -z "$pass" ]] && { msg_err "Password tidak boleh kosong."; pause; return; }
-    read -rp " Expiry (hari, 0 = tanpa expiry): " days
-    days=${days:-0}
-    if [[ "$days" -gt 0 ]]; then
-        exp=$(( $(date +%s) + days*86400 ))
-    else
-        exp=0
+    if ! valid_password "$pass"; then
+        msg_err "Password tidak boleh kosong, mengandung '|' atau karakter kontrol."; pause; return
     fi
+    read -rp " Expiry (hari, 0 = tanpa expiry): " days
+    days="$(as_int "${days:-0}")"
+    exp="$(expiry_from_days "$days")"
     # protokol
     echo -e " Pilih protokol (bisa banyak dipisah koma):"
     echo -e " 1) vless   2) vmess   3) trojan"
@@ -169,15 +170,14 @@ menu_status() {
         echo " vnstat tidak terpasang. Install: apt install vnstat"
     fi
     echo
-    # stats xray (jika tersedia)
-    if have_cmd socat; then
-        local stats
-        stats=$(echo "stat" | socat -t1 stdio unix-connect:/run/xray/api.sock 2>/dev/null || true)
-        if [[ -n "$stats" ]]; then
-            echo " Xray Statistics:"
-            echo "$stats" | jq -r 'to_entries[] | "  \(.key): \(.value)"' 2>/dev/null || echo "$stats"
-        fi
-    fi
+    # stats xray via API 10085 (tanpa socat/jq)
+    local stats name val shown=0
+    while IFS='|' read -r name val; do
+        [[ "$name" == *">>>traffic>>>"* ]] || continue
+        (( shown == 0 )) && { echo " Trafik per user:"; shown=1; }
+        printf "  %-24s %s\n" "$(echo "$name" | cut -d'>' -f3)" "$(fmt_bytes "$val")"
+    done < <(stats_raw "user>>>" 2>/dev/null || true)
+    (( shown == 0 )) && echo " (statistik Xray belum tersedia / Xray mati)"
     pause
 }
 
@@ -191,7 +191,9 @@ menu_passwd() {
         msg_err "User tidak ada."; pause; return
     fi
     read -rp " Password baru: " newpass
-    [[ -z "$newpass" ]] && { msg_err "Password kosong."; pause; return; }
+    if ! valid_password "$newpass"; then
+        msg_err "Password tidak valid (kosong / mengandung '|' / karakter kontrol)."; pause; return
+    fi
     # ubah di DB
     local tmp; tmp=$(mktemp)
     awk -F'|' -v u="$uname" -v p="$newpass" 'BEGIN{OFS="|"} $1==u {$3=p} {print}' "$USER_DB" > "$tmp" && mv "$tmp" "$USER_DB"
@@ -216,12 +218,8 @@ menu_renew() {
     local oldexp; oldexp=$(user_get "$uname" | cut -d'|' -f4)
     echo " Expiry saat ini: $(fmt_exp "$oldexp")"
     read -rp " Expiry baru (hari, 0 = tanpa expiry): " days
-    days=${days:-0}
-    if [[ "$days" -gt 0 ]]; then
-        exp=$(( $(date +%s) + days*86400 ))
-    else
-        exp=0
-    fi
+    days="$(as_int "${days:-0}")"
+    exp="$(expiry_from_days "$days")"
     user_expiry_set "$uname" "$exp"
     chage -E "$(fmt_exp "$exp")" "$uname" 2>/dev/null || true
     msg_ok "Expiry $uname diubah menjadi $(fmt_exp "$exp")."
@@ -276,13 +274,12 @@ menu_restore() {
     if ! [[ "$n" =~ ^[0-9]+$ ]] || [[ "$n" -ge ${#backups[@]} ]]; then
         msg_err "Pilihan tidak valid."; pause; return
     fi
-    local f="${backups[$n]}"
+    local f="${backups[$n]}" tmp="" pass=""
     if [[ "$f" == *.enc ]]; then
         read -rsp " Password decrypt: " pass; echo
-        # decrypt
-        local tmp; tmp=$(mktemp -u).tar.gz
+        tmp="$(mktemp "${TMPDIR:-/tmp}/restore.XXXXXX").tar.gz"
         if ! openssl enc -d -aes-256-cbc -salt -pbkdf2 -pass "pass:$pass" -in "$f" -out "$tmp" 2>/dev/null; then
-            msg_err "Dekripsi gagal."; rm -f "$tmp"; pause; return
+            msg_err "Dekripsi gagal (password salah?)."; rm -f "$tmp"; pause; return
         fi
         f="$tmp"
     fi
@@ -297,7 +294,7 @@ menu_restore() {
     svc stop dropbear >/dev/null 2>&1
     svc stop bot >/dev/null 2>&1
     # ekstrak
-    tar -xzf "$f" -C / || { msg_err "Ekstrak gagal."; }
+    tar -xzf "$f" -C "${NB:-/}" || { msg_err "Ekstrak gagal."; [[ -n "$tmp" ]] && rm -f "$tmp"; pause; return; }
     [[ -n "$tmp" ]] && rm -f "$tmp"
     # start kembali
     svc start nginx

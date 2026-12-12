@@ -115,6 +115,39 @@ fmt_exp() {  # fmt_exp EPOCH -> YYYY-MM-DD (atau "unlimited")
     fi
 }
 
+as_int() {  # as_int VALUE [default] -> bilangan bulat aman (tanpa set -e crash)
+    local v="${1:-}" def="${2:-0}"
+    [[ "$v" =~ ^[0-9]+$ ]] || v="$def"
+    echo "$((10#$v))"
+}
+
+expiry_from_days() {  # expiry_from_days HARI -> epoch (0 = tanpa expiry)
+    local d; d="$(as_int "${1:-0}")"
+    if (( d > 0 )); then echo $(( $(date +%s) + d*86400 )); else echo 0; fi
+}
+
+valid_user_name() { [[ "${1:-}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; }
+
+valid_password() {  # tanpa '|' (pemisah DB), tanpa karakter kontrol, tidak kosong
+    local p="${1:-}"
+    [[ -n "$p" ]] || return 1
+    [[ "$p" == *"|"* ]] && return 1
+    [[ "$p" =~ [[:cntrl:]] ]] && return 1
+    return 0
+}
+
+valid_route_path() { [[ "${1:-}" =~ ^/[A-Za-z0-9._~/-]*$ ]]; }
+
+valid_port() { [[ "${1:-}" =~ ^[0-9]+$ ]] && (( 10#$1 >= 1 && 10#$1 <= 65535 )); }
+
+fmt_bytes() {  # fmt_bytes BYTE -> "1.20 MB"
+    local b; b="$(as_int "${1:-0}")"
+    if   (( b >= 1073741824 )); then awk -v b="$b" 'BEGIN{printf "%.2f GB", b/1073741824}'
+    elif (( b >= 1048576 ));    then awk -v b="$b" 'BEGIN{printf "%.2f MB", b/1048576}'
+    elif (( b >= 1024 ));       then awk -v b="$b" 'BEGIN{printf "%.1f KB", b/1024}'
+    else echo "${b} B"; fi
+}
+
 urlenc() {  # urlenc STRING  -> percent-encode (path, komentar)
     local s="$1" out="" c i
     LC_ALL=C
@@ -160,10 +193,14 @@ db_init() {
     chmod 600 "$USER_DB" "$ENV_FILE" 2>/dev/null || true
 }
 
-user_exists() { grep -qE "^${1}\|" "$USER_DB" 2>/dev/null; }
+user_exists() {  # exact match field 1 (bukan regex: "a.b" != "aXb")
+    [[ -f "$USER_DB" ]] || return 1
+    awk -F'|' -v u="$1" '$1==u{f=1; exit} END{exit !f}' "$USER_DB" 2>/dev/null
+}
 
 user_get() {  # user_get USER -> baris db
-    grep -m1 -E "^${1}\|" "$USER_DB" 2>/dev/null || true
+    [[ -f "$USER_DB" ]] || return 0
+    awk -F'|' -v u="$1" '$1==u{print; exit}' "$USER_DB" 2>/dev/null || true
 }
 
 user_add() {  # user_add USER UUID PASS EXPIRY PROTO
@@ -175,7 +212,7 @@ user_add() {  # user_add USER UUID PASS EXPIRY PROTO
 user_del() {  # user_del USER
     [[ -f "$USER_DB" ]] || return 0
     local tmp; tmp="$(mktemp "${TMPDIR:-/tmp}/.db.XXXXXX")"
-    grep -vE "^${1}\|" "$USER_DB" > "$tmp" || true
+    awk -F'|' -v u="$1" '$1!=u' "$USER_DB" > "$tmp" || true
     cat "$tmp" > "$USER_DB"; rm -f "$tmp"
 }
 
@@ -347,6 +384,9 @@ svc() {  # svc start|stop|restart|status xray|nginx|dropbear|bot
         netmedia-bot) name="bot" ;;
         *) msg_err "service tidak dikenal: $name"; return 1 ;;
     esac
+    if [[ "${NETMEDIA_DRY_RUN:-0}" == "1" && "$action" != "status" ]]; then
+        echo "dry-run: $action $name"; return 0
+    fi
     case "$action" in
         start)   "_start_$name" ;;
         stop)    "_stop_$name" ;;
@@ -382,20 +422,27 @@ tg_doc() {  # tg_doc FILE [caption]
 }
 
 # ---------- Backup ----------
-do_backup() {  # do_backup [outdir] -> cetak path file
-    local outdir="${1:-$BACKUP_DIR}" ts f
+do_backup() {  # do_backup [outdir] [--encrypt] -> cetak path file
+    local outdir="${1:-$BACKUP_DIR}" mode="${2:-}" ts f pass=""
     mkdir -p "$PANEL_DIR" "$outdir"
     ts="$(date +%Y%m%d-%H%M%S)"
     f="$outdir/netmedia-backup-$ts.tar.gz"
     tar -czf "$f" -C "$(dirname "$PANEL_DIR")" "$(basename "$PANEL_DIR")" 2>/dev/null || return 1
+    if [[ "$mode" == "--encrypt" ]]; then
+        pass="${BACKUP_PASS:-}"
+        [[ -z "$pass" ]] && { rm -f "$f"; msg_err "BACKUP_PASS kosong, backup dibatalkan" >&2; return 1; }
+        if ! openssl enc -aes-256-cbc -salt -pbkdf2 -pass "pass:$pass" -in "$f" -out "$f.enc" 2>/dev/null; then
+            rm -f "$f"; msg_err "enkripsi backup gagal" >&2; return 1
+        fi
+        rm -f "$f"; f="$f.enc"
+    fi
     log "backup ok: $f"
     echo "$f"
 }
 
 backup_prune() {  # backup_prune [hari]
     local days="${1:-7}"
-    find "$BACKUP_DIR" -maxdepth 1 -name 'netmedia-backup-*.tar.gz' -mtime +"$days" -delete 2>/dev/null || true
-    find "$BACKUP_DIR" -maxdepth 1 -name 'netmedia-backup-*.tar.gz.enc' -mtime +"$days" -delete 2>/dev/null || true
+    find "$BACKUP_DIR" -maxdepth 1 -name 'netmedia-backup-*' -mtime +"$days" -delete 2>/dev/null || true
 }
 
 # ---------- Reload konfigurasi ----------
@@ -408,9 +455,17 @@ reload_xray() {  # regenerate config + restart, dengan validasi
         msg_err "config Xray tidak valid, perubahan dibatalkan"
         rm -f "$out"; return 1
     fi
+    local prev=""
+    [[ -f "$CONF_DIR/config.json" ]] && prev="$(mktemp "${TMPDIR:-/tmp}/xray.prev.XXXXXX")" && cp -p "$CONF_DIR/config.json" "$prev"
     install -m 600 "$out" "$CONF_DIR/config.json"
     rm -f "$out"
-    svc restart xray >/dev/null 2>&1 || true
+    if ! svc restart xray >/dev/null 2>&1; then
+        if [[ -n "$prev" ]]; then cp -p "$prev" "$CONF_DIR/config.json"; svc restart xray >/dev/null 2>&1 || true; fi
+        rm -f "$prev"
+        msg_err "Xray gagal restart, config lama dikembalikan"
+        return 1
+    fi
+    rm -f "$prev"
     log "config xray di-reload ($(users_count_active) user aktif)"
     return 0
 }
@@ -426,6 +481,38 @@ xray_config_ok() {  # xray_config_ok FILE
     local in out
     in=$(tr -cd '{' < "$f" | wc -c); out=$(tr -cd '}' < "$f" | wc -c)
     [[ "$in" == "$out" ]] && grep -q '"inbounds"' "$f" && grep -q '"outbounds"' "$f"
+}
+
+# ---------- Statistik Xray (API 10085) ----------
+stats_raw() {  # stats_raw [pattern] -> baris "name|value"
+    local xb pattern="${1:-}" out
+    xb="$(xray_bin)"
+    [[ -x "$xb" ]] || return 1
+    if [[ -n "$pattern" ]]; then
+        out="$("$xb" api statsquery --server=127.0.0.1:10085 -pattern "$pattern" 2>/dev/null)" || return 1
+    else
+        out="$("$xb" api statsquery --server=127.0.0.1:10085 2>/dev/null)" || return 1
+    fi
+    printf '%s\n' "$out" | awk '
+        /name: / { n=$0; sub(/.*name: "/,"",n); sub(/".*/,"",n) }
+        /value: / { v=$0; sub(/.*value: /,"",v); sub(/[^0-9].*/,"",v); if (n!="") print n "|" v; n="" }'
+}
+
+user_traffic() {  # user_traffic USER -> "uplink|downlink" (byte)
+    local u="$1" up=0 down=0 name val
+    while IFS='|' read -r name val; do
+        [[ "$val" =~ ^[0-9]+$ ]] || continue
+        case "$name" in
+            "user>>>${u}>>>traffic>>>uplink")   up="$val" ;;
+            "user>>>${u}>>>traffic>>>downlink") down="$val" ;;
+        esac
+    done < <(stats_raw "user>>>${u}>>>traffic>>>" 2>/dev/null || true)
+    echo "${up}|${down}"
+}
+
+stats_reset() {  # stats_reset [pattern]
+    local xb; xb="$(xray_bin)"; [[ -x "$xb" ]] || return 1
+    "$xb" api statsquery --server=127.0.0.1:10085 -pattern "${1:-}" -reset >/dev/null 2>&1
 }
 
 reload_nginx() {

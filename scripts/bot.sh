@@ -94,8 +94,7 @@ handle_cmd() {  # handle_cmd "user_line"  -> RESP terisi
                 if user_exists "$1"; then
                     resp="User $1 sudah ada."
                 else
-                    local exp=0
-                    [[ "$3" -gt 0 ]] && exp=$(( $(date +%s) + $3*86400 ))
+                    local exp; exp="$(expiry_from_days "$3")"
                     user_add "$1" "$(uuid_gen)" "$2" "$exp" "vless,vmess,trojan"
                     bash "$BASE/scripts/add-ssh-user.sh" "$1" "$2" "$3" >/dev/null 2>&1 || true
                     if reload_xray >/dev/null 2>&1; then
@@ -124,8 +123,7 @@ handle_cmd() {  # handle_cmd "user_line"  -> RESP terisi
             set -- $args
             if [[ $# -lt 2 ]]; then resp="Format: /renew USER DAY"; else
                 if ! user_exists "$1"; then resp="User $1 tidak ada."; else
-                    local exp=0
-                    [[ "$2" -gt 0 ]] && exp=$(( $(date +%s) + $2*86400 ))
+                    local exp; exp="$(expiry_from_days "$2")"
                     user_expiry_set "$1" "$exp"
                     chage -E "$(fmt_exp "$exp")" "$1" 2>/dev/null || true
                     resp="User $1 diperpanjang sd $(fmt_exp "$exp")."
@@ -161,7 +159,14 @@ User aktif: $(users_count_active)"
             resp="Xray di-restart: $(svc status xray 2>/dev/null)"
             ;;
         /traffic)
-            resp="Trafik per user (24 jam): belum tersedia v2. Gunakan vnstat di server."
+            resp=""
+            while IFS='|' read -r u _ _ _ _; do
+                [[ -z "$u" ]] && continue
+                is_expired "$(user_get "$u" | cut -d'|' -f4)" && continue
+                IFS='|' read -r up down <<< "$(user_traffic "$u")"
+                resp+="• $u: ↑$(fmt_bytes "$up") ↓$(fmt_bytes "$down")"$'\n'
+            done < "$USER_DB"
+            [[ -z "$resp" ]] && resp="Belum ada pemakaian tercatat."
             ;;
         /backup)
             if resp="$(do_backup)"; then

@@ -40,7 +40,8 @@ http2_directive() {
     local v
     v="$("$(nginx_bin)" -v 2>&1 | sed -n 's|.*nginx/\([0-9.]*\).*|\1|p')"
     [[ -z "$v" ]] && { echo "listen-port"; return; }
-    local major="${v%%.*}" rest="${v#*.}" minor="${rest%%.*}"
+    local major rest minor
+    major="${v%%.*}"; rest="${v#*.}"; minor="${rest%%.*}"
     if (( major > 1 )) || { (( major == 1 )) && (( minor >= 25 )); }; then
         echo "http2-on"
     else

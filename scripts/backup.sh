@@ -11,7 +11,9 @@ export NETMEDIA_CODE_DIR="${NETMEDIA_CODE_DIR:-$BASE}"
 
 KEEP_DAYS="${KEEP_DAYS:-7}"
 
-F="$(do_backup)" || { log "backup GAGAL"; echo "backup gagal"; exit 1; }
+MODE=""
+[[ -n "${BACKUP_PASS:-}" ]] && MODE="--encrypt"
+F="$(do_backup "$BACKUP_DIR" "$MODE")" || { log "backup GAGAL"; echo "backup gagal"; exit 1; }
 backup_prune "$KEEP_DAYS"
 SIZE="$(du -h "$F" 2>/dev/null | awk '{print $1}')"
 log "backup selesai: $F ($SIZE)"
