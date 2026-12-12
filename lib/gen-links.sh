@@ -221,11 +221,46 @@ spec_block() {  # spec_block PROTO NET ROUTE_PATH SEC
 }
 
 emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
-    echo "SPEK MANUAL CONFIG (polos / tanpa bug)"
-    echo "Domain: $DOMAIN | Port TLS: $PORT_TLS | Port nonTLS: $PORT_NONTLS"
-    echo "ALPN: WS/HU = http/1.1 , gRPC = h2 | Fingerprint: $FP"
-    echo "------------------------------------------------------------"
-    local proto tr path iport label sec addr sni hosthdr alpn insec bpath rpath port tlsval
+    echo "=====-SPEK MANUAL CONFIG======="
+    echo "Remarks : $U"
+    echo "Domain  : $DOMAIN"
+    echo "Uuid/Id : $UUID"
+    echo "Quota   : $exp_h"
+    echo "================================="
+    echo "Port TLS   : $PORT_TLS   (alternatif: $(port_alt_without "$(port_alt_tls)" "$PORT_TLS"))"
+    echo "Port nonTLS: $PORT_NONTLS   (alternatif: $(port_alt_without "$(port_alt_ntls)" "$PORT_NONTLS"))"
+    echo "================================="
+    echo "network: ws/httpupgrade/grpc"
+    echo "================================="
+    echo "path Websocket, HTTPUpgrade & gRPC serviceName:"
+    local proto tr path iport label n=0 ws hu gr pname
+    for proto in ${PROTOS//,/ }; do
+        ws=""; hu=""; gr=""
+        while IFS='|' read -r _p tr path iport label; do
+            case "$tr" in
+                ws)          [[ -z "$ws" ]] && ws="$path" ;;
+                httpupgrade) [[ -z "$hu" ]] && hu="$path" ;;
+                grpc)        [[ -z "$gr" ]] && gr="$path" ;;
+            esac
+        done < <(route_table | awk -F'|' -v p="$proto" '$1==p')
+        n=$((n+1))
+        pname="$(echo "$proto" | tr '[:lower:]' '[:upper:]')"
+        printf '%s.) %s -> WS %s | HU %s | gRPC %s\n' \
+            "$(printf "\\$(printf '%03o' $((96+n)))")" "$pname" "${ws:--}" "${hu:--}" "${gr:--}"
+    done
+    echo "================================="
+    echo "alpn:"
+    echo "a.) WS/HU: http/1.1"
+    echo "b.) GRPC: h2"
+    echo "================================="
+    echo "tls:"
+    echo "a.) WS/HU: true (tls), false (nontls)"
+    echo "b.) GRPC: true"
+    echo "================================="
+    echo "allowInsecure: false"
+    echo "================================="
+    echo "MODE AKTIF (sesuai server ini):"
+    local sec addr sni hosthdr alpn insec bpath rpath port tlsval
     while IFS='|' read -r proto tr path iport label; do
         [[ -z "$proto" ]] && continue
         [[ "$PROTOS" == *"$proto"* ]] || continue
@@ -241,16 +276,20 @@ emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
             esac
             port="$PORT_TLS"; tlsval="true"
             [[ "$sec" == "none" ]] && { port="$PORT_NONTLS"; tlsval="false"; }
-            printf '%s | port %s | %s %s | host %s | sni %s | alpn %s | tls %s | allowInsecure %s\n' \
+            printf '%s | port %s | %s %s | host %s | alpn %s | tls %s | allowInsecure %s\n' \
                 "$(route_label "$proto" "$tr" "$sec")" "$port" \
                 "$([[ "$tr" == "grpc" ]] && echo serviceName || echo path)" "$rpath" \
-                "$hosthdr" "$([[ "$sec" == "none" ]] && echo "-" || echo "${sni:-$addr}")" "$alpn" "$tlsval" \
+                "$hosthdr" "$alpn" "$tlsval" \
                 "$([[ "$insec" == "1" ]] && echo true || echo false)"
         done
     done < <(route_table)
-    echo "------------------------------------------------------------"
-    echo "Catatan: port alternatif (TLS 8443/8880, nTLS 2082/2083/3128) hanya"
-    echo "jalan kalau port itu dibuka/di-proxy di server. Path harus persis."
+    echo "================================="
+    case "$TLS_MODE" in
+        1) echo "Catatan: non-TLS tidak aktif di server ini (TLS_MODE=1)." ;;
+        2) echo "Catatan: TLS tidak aktif di server ini (TLS_MODE=2), jadi hanya mode non-TLS yang muncul." ;;
+        *) echo "Catatan: TLS dan non-TLS dua-duanya aktif." ;;
+    esac
+    echo "Port alternatif hanya jalan kalau port itu dibuka/di-proxy. Path harus persis."
 }
 
 emit_spec_all() {  # emit_spec_all -> spek semua mode yang aktif
