@@ -41,6 +41,7 @@ kb_out() {
 # ---------- Pustaka keyboard ----------
 kb_bugs() {  # kb_bugs PREFIX BACK_CB  -> tombol tiap bug + polos + kembali
     local prefix="$1" back="$2" id name typ host bspec r
+    bugs_init
     kb_new
     r=""
     r+="$(kb_btn "0 config polos" "${prefix}0"),"
