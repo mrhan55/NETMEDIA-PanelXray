@@ -1,142 +1,91 @@
 # NETMEDIA-PanelXray
 
-Panel Xray + SSH-over-WebSocket (VLESS/VMess/Trojan x WS/gRPC/HTTPUpgrade) dengan SNI/WC/TLS, SSH over WS, menu TUI, backup otomatis, dan bot Telegram. Berjalan di **VPS biasa (systemd)** maupun **sandbox unprivileged** (1 port publik).
-
-> Repo ini **private**. Jangan commit secret (CF token, bot token, password) — semua dimasukkan saat instalasi interaktif.
+Panel manajemen Xray (VLESS/VMess/Trojan) dengan WebSocket, gRPC, dan HTTP Upgrade.  
+Dilengkapi SSH over WebSocket, menu TUI, bot Telegram, backup otomatis, dan instalasi sandbox-safe.
 
 ## Fitur
 
-- **Xray core**: VLESS / VMess / Trojan, transport **WebSocket / gRPC / HTTPUpgrade**
-- **TLS wildcard** via ACME DNS-01 (Cloudflare) atau self-signed
-- **SSH over WebSocket**: Dropbear internal -> nginx `:443` path `/ssh`, siap buat HTTP Custom / Dark Tunnel
-- **Bug host inject**: diatur saat install & bisa diganti lewat menu atau bot
-- **Menu TUI** (`netmedia` / `menu.sh`): tambah/hapus/list user, config klien, status, backup
-- **Backup otomatis** via cron (kirim ke Telegram)
-- **Expiry sweep** tiap 10 menit: user kadaluarsa dihapus otomatis
-- **Bot Telegram**: `/add /del /list /info /renew /passwd /bughost /backup /status /restart`
-- **Auto-detect** systemd vs non-systemd (sandbox)
-
-## Arsitektur singkat
-
-```
-Client (HTTP Custom / v2rayNG)
-  -> nginx :443 / :80  (SNI/WC routing, TLS)
-    -> Xray (127.0.0.1:10000)  VLESS/VMess/Trojan
-    -> Dropbear (127.0.0.1:143)  SSH-over-WS
-```
-
-Semua config disimpan di `/etc/netmedia-panel/env` dan `/etc/netmedia-panel/users.db`.
+- Instalasi cepat: satu perintah `bash <(curl -sL https://raw.githubusercontent.com/mrhan55/NETMEDIA-PanelXray/refs/heads/main/install.sh)`
+- Support sistem **systemd** dan **sandbox** (non‑systemd) tanpa `pkill` dan `jq`
+- Lisensi: password installer default `katsuki`; bisa diubah setelah instalasi
+- Dukungan Cloudflare TLS wildcard (DNS-01) via acme.sh
+- Bot Telegram untuk manajemen user dan backup
+- Backup otomatis harian + hapus otomatis > 7 hari
+- Expiry user otomatis (sweep setiap 10 menit)
+- Multi‑path: WS, gRPC, HTTP Upgrade
+- Menu interaktif dengan TUI sederhana
 
 ## Instalasi
 
-### Persyaratan
-- Server Debian/Ubuntu dengan akses `root`
-- Domain yang sudah diatur DNS A record ke IP server (untuk TLS)
-- (Opsional) Cloudflare API Token dengan permission DNS Edit untuk ACME wildcard
-- (Opsional) Bot Telegram token + Chat ID admin
-
-### Langkah 1 — clone / download
 ```bash
-git clone https://github.com/MrHan55/NETMEDIA-PanelXray.git
-cd NETMEDIA-PanelXray
-chmod +x install.sh menu.sh lib/*.sh scripts/*.sh
+sudo -i
+bash <(curl -sL https://raw.githubusercontent.com/mrhan55/NETMEDIA-PanelXray/refs/heads/main/install.sh)
 ```
+Selama instalasi, Anda akan diminta:
+1. Password installer (default: `katsuki`)
+2. Domain (misal: `publik.example.com`)
+3. Mode TLS (1: TLS only, 2: non‑TLS only, 3: keduanya)
+4. Cloudflare API Token (opsional, untuk wildcard cert)
+5. Token Bot Telegram dan Chat ID (opsional)
+6. Path‑path kustom (bisa default)
+7. Port‑port
 
-Atau download versi rilis sebagai zip dari GitHub (tombol *Code -> Download ZIP*), lalu:
-```bash
-unzip NETMEDIA-PanelXray-main.zip
-cd NETMEDIA-PanelXray-main
-```
+Setelah selesai, jalankan `netmedia` untuk membuka menu, atau periksa status dengan `svc status xray`.
 
-### Langkah 2 — jalankan installer
-```bash
-bash install.sh
-```
+## Cara Menggunakan
 
-Installer akan berhenti jika **password installer salah** (maksimal 3x coba, lalu instalasi dibatalkan). Password yang benar selalu ditanyakan pertama sebelum langkah lain.
+Setelah instalasi, login ke server dan ketik `netmedia` untuk menu utama.
 
-> Password installer bisa diganti nanti dari menu (opsi 11).
-
-### Langkah 3 — isi konfigurasi
-Installer menanyakan berurutan:
-1. **Domain** — misal `contoh.net` (DNS A/AAAA harus mengarah ke IP server ini)
-2. **Mode TLS** — `1`=TLS/WC saja, `2`=non-TLS saja, `3`=keduanya (default)
-3. **Cloudflare API Token** — kosongkan jika tidak pakai ACME (cert jadi self-signed, client perlu `allowInsecure=1`)
-4. **Bot Telegram token + Chat ID** — kosongkan untuk skip bot
-5. **Bug host inject** — kosongkan jika tidak pakai bug
-6. **Path WS** untuk SSH/VLESS/VMess/Trojan (Enter untuk default)
-7. **Port TLS / non-TLS / Dropbear internal** (Enter untuk default)
-8. **User admin pertama** — username, password SSH, masa aktif (hari)
-
-Installer lalu:
-- mengunduh Xray core (arsitektur terdeteksi otomatis: x86_64 / arm64)
-- generate `config.json` + config nginx, validasi dengan `xray run -test` / `nginx -t`
-- issue cert wildcard via acme.sh (jika token CF terisi)
-- buat unit systemd (Xray, Dropbear, Bot) **atau** fallback layanan non-systemd di sandbox
-- pasang cron backup 03:00 + expiry sweep tiap 10 menit
-
-### Langkah 4 — selesai
-Installer mencetak link config admin (VLESS/VMess/Trojan). Simpan password admin di tempat aman.
-
-## Pemakaian
-
-```bash
-netmedia            # buka menu TUI
-bash menu.sh        # alternatif langsung dari folder
-svc status xray     # cek status service (systemd & sandbox)
-```
-
-## Konfigurasi klien
-
-Setelah user dibuat, link bisa diambil dari menu (**Info user**) atau bot Telegram (`/info USER`). Format tersedia:
-- VLESS WS+TLS (Cloudflare CDN friendly)
-- VMess WS+TLS
-- Trojan WS+TLS
-- gRPC & HTTPUpgrade juga tersedia di config yang sama
-- SSH over WS untuk HTTP Custom: host = domain, port = 443, path = `/ssh`
-
-## Bot Telegram
-
-Hanya Chat ID admin yang dilayani. Perintah:
-```
-/add USER PASS DAY     tambah user
-/del USER              hapus user
-/list                  daftar user aktif
-/info USER             tampilkan link config
-/renew USER DAY        perpanjang masa aktif
-/passwd USER PASS      ganti password SSH user
-/bughost HOST          ganti bug host inject
-/backup                backup sekarang (file dikirim ke chat)
-/status /restart       status & restart Xray
-```
-
-## Backup & restore
-
-- Otomatis jam 03:00 via cron: `/etc/netmedia-panel` di-*tarball* dan dikirim ke Telegram (retensi 7 hari).
-- Manual: menu **Backup sekarang** atau `/backup` dari bot.
-
-## Catatan penting
-
-- Sandbox unprivileged: **tidak** butuh iptables/UDP — semua via TCP 443 + userspace.
-- Prioritas aman: `set -x` debug tidak dikirim ke repo; tidak ada `pkill` yang membunuh proses lain.
-- SlowDNS / UDP custom: **tidak** didukung (butuh UDP inbound) — di luar scope.
-
-## Struktur repo
+### Menu Utama
 
 ```
-install.sh              installer utama (interaktif)
-menu.sh                 menu TUI
-lib/common.sh           helper: env, user DB, service control, telegram
-lib/license.sh          validasi password installer
-lib/gen-xray.sh         generate config Xray
-lib/gen-nginx.sh        generate config nginx (WS routing + SSH WS)
-lib/gen-links.sh        generate link config klien
-scripts/add-ssh-user.sh buat/ubah user SSH sistem
-scripts/backup.sh       backup + kirim Telegram
-scripts/bot.sh          bot Telegram (long-poll)
-scripts/expiry-sweep.sh hapus user kadaluarsa (cron)
+NETMEDIA-PanelXray
+1. Tambah user
+2. Hapus user
+3. Daftar user
+4. Info user (link config)
+5. Perpanjang user
+6. Ganti password user
+7. Ubah bug host (SNI)
+8. Backup manual
+9. Restart Xray / Nginx / Dropbear
+10. Status layanan
+11. Ganti password installer
+12. Keluar
 ```
+
+### Bot Telegram
+
+Jika token bot diberikan, Anda dapat mengendalikan panel dari Telegram dengan perintah:
+
+```
+/add USER PASS DAY
+/del USER
+/list
+/info USER
+/renew USER DAY
+/passwd USER PASS
+/bughost HOST
+/status
+/backup
+/restart
+/traffic (coming soon)
+```
+
+### Backups
+
+Backup harian (pukul 03:00) disimpan di `backups/` dan dikirim ke Telegram jika bot aktif.
 
 ## Lisensi
 
-Penggunaan pribadi. Kode dibuat untuk administrasi server pribadi.
+Password default dapat diubah melalui menu (opsi 11). Proyek ini open‑source di bawah lisensi MIT.
+
+## Kontribusi
+
+Pull request dan issue disambut.
+
+## Catatan
+
+- Pastikan domain sudah mengarah ke IP server.
+- Untuk TLS otomatis, atur DNS record dengan Cloudflare dan berikan API Token.
+- Di sandbox (container tanpa systemd), service dijalankan via PID file dan dipantau dengan cron/svc script.
