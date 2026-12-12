@@ -24,10 +24,13 @@ shift || true
 MODE="full"
 BUG_ID=""
 BUG_EXPLICIT=0
+WITH_SPEC=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --raw)  MODE="raw" ;;
         --json) MODE="json" ;;
+        --spec) WITH_SPEC=1 ;;
+        --spec-brief) WITH_SPEC=2 ;;
         --bug)  BUG_ID="${2:-}"; BUG_EXPLICIT=1; shift ;;
         *)      ;;
     esac
@@ -149,6 +152,134 @@ build_one() {  # build_one PROTO NET ROUTE_PATH IPORT SEC
     esac
 }
 
+# ---------- Spek manual per-mode (untuk bikin config sendiri) ----------
+# Diturunkan dari route_table + params_for, jadi path/serviceName selalu sama
+# dengan yang dipakai Xray di server.
+port_alt_tls()  { echo "443, 8443, 8880"; }
+port_alt_ntls() { echo "80, 2082, 2083, 3128"; }
+
+port_alt_without() {  # port_alt_without LIST PORT -> LIST tanpa PORT
+    local list="$1" skip="$2" out="" p
+    for p in ${list//,/ }; do
+        [[ "$p" == "$skip" ]] && continue
+        out+="${out:+, }$p"
+    done
+    echo "$out"
+}
+
+net_desc() {  # net_desc NET -> keterangan singkat
+    case "$1" in
+        ws)          echo "WebSocket" ;;
+        httpupgrade) echo "HTTPUpgrade" ;;
+        grpc)        echo "gRPC" ;;
+        *)           echo "$1" ;;
+    esac
+}
+
+spec_block() {  # spec_block PROTO NET ROUTE_PATH SEC
+    local proto="$1" tr="$2" path="$3" sec="$4"
+    local addr sni hosthdr alpn insec bpath port tlsval pathlabel
+    IFS='|' read -r addr sni hosthdr alpn insec bpath <<< "$(params_for "$sec")"
+    [[ -n "$bpath" && "$bpath" != "-" ]] && path="$bpath"
+    case "$tr" in
+        grpc) alpn="h2" ;;
+        *)    alpn="${alpn:-http/1.1}" ;;
+    esac
+    port="$PORT_TLS"; tlsval="true"
+    if [[ "$sec" == "none" ]]; then port="$PORT_NONTLS"; tlsval="false"; fi
+
+    echo "------------------------------------------------------------"
+    printf ' MODE        : %s  [%s]\n' "$(route_label "$proto" "$tr" "$sec")" "$(net_desc "$tr")"
+    printf ' Protocol    : %s\n' "$(echo "$proto" | tr '[:lower:]' '[:upper:]')"
+    printf ' Network     : %s\n' "$tr"
+    case "$tr" in
+        grpc) pathlabel="serviceName" ;;
+        *)    pathlabel="path" ;;
+    esac
+    printf ' %-11s : %s\n' "$pathlabel" "$path"
+    printf ' Address     : %s\n' "$addr"
+    printf ' Port        : %s  (TLS: %s)\n' "$port" "$tlsval"
+    if [[ "$sec" == "tls" ]]; then
+        printf ' Alternatif  : %s  (harus dibuka/di-proxy dulu di server)\n' "$(port_alt_without "$(port_alt_tls)" "$port")"
+    else
+        printf ' Alternatif  : %s  (harus dibuka/di-proxy dulu di server)\n' "$(port_alt_without "$(port_alt_ntls)" "$port")"
+    fi
+    printf ' TLS         : %s\n' "$tlsval"
+    if [[ "$sec" != "none" ]]; then
+        printf ' SNI         : %s\n' "${sni:-$addr}"
+    else
+        printf ' SNI         : - (tidak dipakai saat non-TLS)\n'
+    fi
+    [[ "$tr" != "grpc" ]] && printf ' Host header : %s\n' "$hosthdr"
+    printf ' ALPN        : %s\n' "$alpn"
+    printf ' allowInsecure: %s\n' "$([[ "$insec" == "1" ]] && echo true || echo false)"
+    printf ' Fingerprint : %s\n' "$FP"
+    if [[ "$tr" == "grpc" ]]; then
+        printf ' Mode gRPC   : gun\n'
+    fi
+    echo
+}
+
+emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
+    echo "SPEK MANUAL CONFIG (polos / tanpa bug)"
+    echo "Domain: $DOMAIN | Port TLS: $PORT_TLS | Port nonTLS: $PORT_NONTLS"
+    echo "ALPN: WS/HU = http/1.1 , gRPC = h2 | Fingerprint: $FP"
+    echo "------------------------------------------------------------"
+    local proto tr path iport label sec addr sni hosthdr alpn insec bpath rpath port tlsval
+    while IFS='|' read -r proto tr path iport label; do
+        [[ -z "$proto" ]] && continue
+        [[ "$PROTOS" == *"$proto"* ]] || continue
+        net_allowed "$tr" || continue
+        for sec in tls none; do
+            sec_allowed "$sec" || continue
+            IFS='|' read -r addr sni hosthdr alpn insec bpath <<< "$(params_for "$sec")"
+            rpath="$path"
+            [[ -n "$bpath" && "$bpath" != "-" ]] && rpath="$bpath"
+            case "$tr" in
+                grpc) alpn="h2" ;;
+                *)    alpn="${alpn:-http/1.1}" ;;
+            esac
+            port="$PORT_TLS"; tlsval="true"
+            [[ "$sec" == "none" ]] && { port="$PORT_NONTLS"; tlsval="false"; }
+            printf '%s | port %s | %s %s | host %s | sni %s | alpn %s | tls %s | allowInsecure %s\n' \
+                "$(route_label "$proto" "$tr" "$sec")" "$port" \
+                "$([[ "$tr" == "grpc" ]] && echo serviceName || echo path)" "$rpath" \
+                "$hosthdr" "$([[ "$sec" == "none" ]] && echo "-" || echo "${sni:-$addr}")" "$alpn" "$tlsval" \
+                "$([[ "$insec" == "1" ]] && echo true || echo false)"
+        done
+    done < <(route_table)
+    echo "------------------------------------------------------------"
+    echo "Catatan: port alternatif (TLS 8443/8880, nTLS 2082/2083/3128) hanya"
+    echo "jalan kalau port itu dibuka/di-proxy di server. Path harus persis."
+}
+
+emit_spec_all() {  # emit_spec_all -> spek semua mode yang aktif
+    echo "============================================================"
+    echo " SPESIFIKASI MANUAL CONFIG (tanpa bug / config polos)"
+    echo " Domain   : $DOMAIN"
+    echo " Akun     : $U   (UUID/ID: $UUID)"
+    echo " Port TLS : $PORT_TLS      Port nonTLS: $PORT_NONTLS"
+    echo " Alpn     : WS/HU = http/1.1 , gRPC = h2"
+    echo "============================================================"
+    echo
+    local proto tr path iport label
+    while IFS='|' read -r proto tr path iport label; do
+        [[ -z "$proto" ]] && continue
+        [[ "$PROTOS" == *"$proto"* ]] || continue
+        net_allowed "$tr" || continue
+        sec_allowed tls  && spec_block "$proto" "$tr" "$path" tls
+        sec_allowed none && spec_block "$proto" "$tr" "$path" none
+    done < <(route_table)
+    echo "============================================================"
+    echo " Catatan:"
+    echo "  - Port alternatif hanya jalan kalau port itu memang dibuka"
+    echo "    (nginx listen / Cloudflare proxy), bukan otomatis aktif."
+    echo "  - WS & HTTPUpgrade pakai http/1.1, gRPC wajib h2."
+    echo "  - TLS true = pakai tls, false = tanpa tls (non-TLS)."
+    echo "  - Path harus persis sama, huruf besar/kecil berpengaruh."
+    echo "============================================================"
+}
+
 route_label() {  # route_label PROTO NET SEC -> label rute
     local proto="$1" tr="$2" sec="$3" tag
     case "$tr" in
@@ -186,16 +317,53 @@ emit_sec() {  # emit_sec tls|none [show_head]
     return 0
 }
 
+# ---------- Ringkasan JSON per-mode ----------
+json_routes() {
+    local first=1 proto tr path iport label sec addr sni hosthdr alpn insec bpath
+    local rpath port tlsval
+    while IFS='|' read -r proto tr path iport label; do
+        [[ -z "$proto" ]] && continue
+        [[ "$PROTOS" == *"$proto"* ]] || continue
+        net_allowed "$tr" || continue
+        for sec in tls none; do
+            sec_allowed "$sec" || continue
+            IFS='|' read -r addr sni hosthdr alpn insec bpath <<< "$(params_for "$sec")"
+            rpath="$path"
+            [[ -n "$bpath" && "$bpath" != "-" ]] && rpath="$bpath"
+            case "$tr" in
+                grpc) alpn="h2" ;;
+                *)    alpn="${alpn:-http/1.1}" ;;
+            esac
+            port="$PORT_TLS"; tlsval="true"
+            [[ "$sec" == "none" ]] && { port="$PORT_NONTLS"; tlsval="false"; }
+            (( first )) || printf ','
+            first=0
+            printf '{"mode":"%s","proto":"%s","net":"%s","path":"%s","port":"%s","tls":%s,"sni":"%s","host":"%s","alpn":"%s","allowInsecure":%s,"fingerprint":"%s"}' \
+                "$(route_label "$proto" "$tr" "$sec")" "$proto" "$tr" "$(json_esc "$rpath")" "$port" "$tlsval" \
+                "$(json_esc "${sni:-$addr}")" "$(json_esc "$hosthdr")" "$(json_esc "$alpn")" \
+                "$([[ "$insec" == "1" ]] && echo true || echo false)" "$(json_esc "$FP")"
+        done
+    done < <(route_table)
+}
+
 case "$MODE" in
     raw)
-        emit_sec tls 0
-        emit_sec none 0
+        if (( WITH_SPEC == 1 )); then
+            emit_spec_all
+        elif (( WITH_SPEC == 2 )); then
+            emit_spec_brief
+        else
+            emit_sec tls 0
+            emit_sec none 0
+        fi
         ;;
     json)
-        printf '{"user":"%s","uuid":"%s","exp":"%s","proto":"%s","domain":"%s","port_tls":"%s","port_nontls":"%s","tls_mode":"%s","ssh_path":"%s","bug_id":"%s","bug_label":"%s","bug_type":"%s","bug_nets":"%s","expired":%s}\n' \
+        printf '{"user":"%s","uuid":"%s","exp":"%s","proto":"%s","domain":"%s","port_tls":"%s","port_nontls":"%s","tls_mode":"%s","ssh_path":"%s","bug_id":"%s","bug_label":"%s","bug_type":"%s","bug_nets":"%s","expired":%s,"routes":[' \
             "$U" "$UUID" "$exp_h" "$PROTOS" "$DOMAIN" "$PORT_TLS" "$PORT_NONTLS" "$TLS_MODE" "$SSH_WS_PATH" \
             "$BUG_ID" "$BUG_LABEL" "$BUG_TYPE" "$BUG_NETS" \
             "$([[ "$expired_note" == " (EXPIRED)" ]] && echo true || echo false)"
+        json_routes
+        printf ']}\n'
         ;;
     *)
         echo "============================================================"
@@ -209,6 +377,11 @@ case "$MODE" in
         echo
         emit_sec tls 1
         emit_sec none 1
+        if (( WITH_SPEC )) || [[ -z "$BUGLINE" ]]; then
+            echo
+            emit_spec_all
+            echo
+        fi
         echo "### SSH ###"
         echo " Host      : $DOMAIN"
         echo " Port      : $PORT_TLS (lewat WS path $SSH_WS_PATH)  /  $PORT_NONTLS (non-TLS)"

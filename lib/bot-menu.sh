@@ -117,7 +117,7 @@ kb_main() {
 
 bot_gen_links() {  # bot_gen_links USER BUGID  (0 = polos, kosong = aktif)
     local u="$1" bid="${2:-}" args=()
-    if [[ "$bid" == "0" ]]; then args=(--bug "")
+    if [[ "$bid" == "0" ]]; then args=(--bug "" --spec-brief)
     elif [[ -n "$bid" ]]; then args=(--bug "$bid")
     fi
     bash "$CODE_DIR/lib/gen-links.sh" "$u" "${args[@]+"${args[@]}"}" --raw 2>/dev/null
