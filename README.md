@@ -7,7 +7,7 @@ Dilengkapi SSH over WebSocket, menu TUI, bot Telegram, backup otomatis, dan inst
 
 - Instalasi cepat: satu perintah `bash <(curl -sL https://raw.githubusercontent.com/mrhan55/NETMEDIA-PanelXray/refs/heads/main/install.sh)`
 - Support sistem **systemd** dan **sandbox** (non‑systemd) tanpa `pkill` dan `jq`
-- Lisensi: password installer default `katsuki`; bisa diubah setelah instalasi
+- Lisensi: password installer default `*******`; bisa diubah setelah instalasi
 - Dukungan Cloudflare TLS wildcard (DNS-01) via acme.sh
 - Bot Telegram untuk manajemen user dan backup
 - Backup otomatis harian + hapus otomatis > 7 hari
