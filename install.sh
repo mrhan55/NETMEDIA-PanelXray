@@ -222,7 +222,7 @@ rm -rf "$CODE_DIR/.git" 2>/dev/null || true
 chmod +x "$CODE_DIR/menu.sh" "$CODE_DIR"/lib/*.sh "$CODE_DIR"/scripts/*.sh 2>/dev/null || true
 
 # wrapper CLI
-install -m 0755 /dev/null "$NB/usr/local/bin/netmedia" 2>/dev/null || true
+mkdir -p "$NB/usr/local/bin"
 cat > "$NB/usr/local/bin/netmedia" <<EOF
 #!/usr/bin/env bash
 exec bash "$CODE_DIR/menu.sh"
