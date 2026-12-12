@@ -10,6 +10,23 @@
 #  Lisensi: password installer wajib benar (bake bawaan di lib/license.sh).
 #  Password bisa diganti dari menu (11) setelah install.
 # ============================================================
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Jika dijalankan via curl (folder lib tidak ada di lokasi eksekusi)
+if [[ ! -d "$SCRIPT_DIR/lib" ]]; then
+    echo "Mengunduh file repositori..."
+    rm -rf /tmp/NETMEDIA-PanelXray
+    if command -v git >/dev/null 2>&1; then
+        git clone --depth 1 https://github.com/mrhan55/NETMEDIA-PanelXray /tmp/NETMEDIA-PanelXray
+    else
+        apt-get update -qq && apt-get install -y -qq curl unzip
+        curl -sL https://github.com/mrhan55/NETMEDIA-PanelXray -o /tmp/panel.zip
+        unzip -q /tmp/panel.zip -d /tmp/
+        mv /tmp/NETMEDIA-PanelXray-main /tmp/NETMEDIA-PanelXray
+    fi
+    exec bash /tmp/NETMEDIA-PanelXray/install.sh "$@"
+fi
+
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 : "${TERM:=xterm}"
