@@ -529,3 +529,9 @@ reload_nginx() {
     msg_err "nginx -t gagal, cek $conf"
     return 1
 }
+
+# ---------- Bug registry (v2.2+) ----------
+# Dimuat terakhir karena bugs.sh memakai fungsi dari common.sh.
+if [[ -f "$CODE_DIR/lib/bugs.sh" ]]; then
+    . "$CODE_DIR/lib/bugs.sh"
+fi

@@ -19,6 +19,7 @@ export NETMEDIA_CODE_DIR="$BASE"
 export NETMEDIA_LOG_DIR="$T/var/log"
 export NETMEDIA_DRY_RUN=1          # svc start/stop jadi no-op
 export NO_COLOR=1
+export BACKUP_PASS="selftest-pass"
 export TMPDIR="$T"
 . "$BASE/lib/common.sh"
 
@@ -121,7 +122,54 @@ openssl enc -d -aes-256-cbc -salt -pbkdf2 -pass "pass:$BACKUP_PASS" -in "$B" -ou
 tar -tzf "$DEC" 2>/dev/null | grep -q 'users.db' && ok "isi backup memuat users.db" || bad "isi backup memuat users.db"
 
 echo
-echo "=== 7. Skrip lain: syntax bash ==="
+echo "=== 7. Registry bug: tipe menentukan field + network, bukan port ==="
+ID_SNI="$(bug_add "sni-test" sni "bugsni.test" "" "" "" 1)"      # address default = domain
+ID_WS="$(bug_add "ws-test"  ws  "bugws.test" "" "" "" 0)"
+ID_WC="$(bug_add "wc-test"  wc  "bugwc.test" "" "" "" 1)"
+[[ "$(bug_count)" == "3" ]] && ok "3 bug terdaftar (sni/ws/wc)" || bad "3 bug terdaftar" "dapat $(bug_count)"
+bug_supports_net sni "$(bug_default_nets sni)" grpc && ok "bug SNI boleh gRPC" || bad "bug SNI boleh gRPC"
+! bug_supports_net ws "$(bug_default_nets ws)" grpc && ok "bug WS menolak gRPC (tidak ada Host header)" || bad "bug WS menolak gRPC"
+[[ "$(bug_needs_tls sni)" == "1" ]] && ok "bug SNI wajib TLS" || bad "bug SNI wajib TLS"
+[[ -z "$(bug_needs_tls ws)" ]] && ok "bug WS boleh non-TLS" || bad "bug WS boleh non-TLS"
+[[ "$(bug_placement wc)" == "host+sni" ]] && ok "bug WC override Host+SNI" || bad "bug WC override Host+SNI"
+
+# SNI: hanya TLS, SNI=host bug, address tetap domain, gRPC tetap ada
+bug_set_active "$ID_SNI"
+L="$(bash "$BASE/lib/gen-links.sh" budi --raw 2>&1)"
+printf '%s\n' "$L" | grep -q 'sni=bugsni.test' && ok "SNI bug: sni=host bug" || bad "SNI bug: sni=host bug"
+! printf '%s\n' "$L" | grep -q 'security=none' && ok "SNI bug: non-TLS tidak dibuat" || bad "SNI bug: non-TLS tidak dibuat"
+printf '%s\n' "$L" | grep -q 'type=grpc' && ok "SNI bug: route gRPC tetap ada" || bad "SNI bug: route gRPC tetap ada"
+printf '%s\n' "$L" | grep -q '@panel.test:' && ok "SNI bug: address tetap domain panel" || bad "SNI bug: address tetap domain panel"
+
+# WS: Host=host bug, TLS dan non-TLS dua-duanya ada, tanpa gRPC
+bug_set_active "$ID_WS"
+L="$(bash "$BASE/lib/gen-links.sh" budi --raw 2>&1)"
+printf '%s\n' "$L" | grep -q 'host=bugws.test' && ok "WS bug: host header = host bug" || bad "WS bug: host header = host bug"
+printf '%s\n' "$L" | grep -q 'security=tls' && ok "WS bug: link TLS ada" || bad "WS bug: link TLS ada"
+printf '%s\n' "$L" | grep -q 'security=none' && ok "WS bug: link non-TLS ada" || bad "WS bug: link non-TLS ada"
+! printf '%s\n' "$L" | grep -q 'type=grpc' && ok "WS bug: route gRPC dilewati" || bad "WS bug: route gRPC dilewati"
+printf '%s\n' "$L" | grep -q '@bugws.test:' && ok "WS bug: address = host bug" || bad "WS bug: address = host bug"
+
+# WC: Host+SNI = host bug, hanya TLS
+bug_set_active "$ID_WC"
+L="$(bash "$BASE/lib/gen-links.sh" budi --raw 2>&1)"
+printf '%s\n' "$L" | grep -q 'sni=bugwc.test' && ok "WC bug: sni=host bug" || bad "WC bug: sni=host bug"
+printf '%s\n' "$L" | grep -q 'host=bugwc.test' && ok "WC bug: host=host bug" || bad "WC bug: host=host bug"
+! printf '%s\n' "$L" | grep -q 'security=none' && ok "WC bug: non-TLS tidak dibuat" || bad "WC bug: non-TLS tidak dibuat"
+
+# TLS_MODE=2 (non-TLS saja) + bug SNI -> tidak ada link sama sekali
+bug_set_active "$ID_SNI"; set_env TLS_MODE 2
+L="$(bash "$BASE/lib/gen-links.sh" budi --raw 2>&1)"
+[[ -z "$L" ]] && ok "SNI bug + mode non-TLS saja -> tanpa link" || bad "SNI bug + mode non-TLS saja -> tanpa link" "$(printf '%s' "$L" | head -2)"
+set_env TLS_MODE 3
+
+# hapus bug aktif -> BUG_ACTIVE kosong
+bug_del "$ID_SNI"
+[[ -z "$(bug_active)" ]] && ok "hapus bug aktif mengosongkan BUG_ACTIVE" || bad "hapus bug aktif mengosongkan BUG_ACTIVE"
+bug_del "$ID_WS"; bug_del "$ID_WC"
+
+echo
+echo "=== 8. Skrip lain: syntax bash ==="
 for f in "$BASE"/install.sh "$BASE"/menu.sh "$BASE"/lib/*.sh "$BASE"/scripts/*.sh; do
     [[ -f "$f" ]] || continue
     if bash -n "$f" 2>"$T/syntax.err"; then ok "syntax $(basename "$f")"; else bad "syntax $(basename "$f")" "$(cat "$T/syntax.err")"; fi

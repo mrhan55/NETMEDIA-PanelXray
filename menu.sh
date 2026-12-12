@@ -6,6 +6,15 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/common.sh"
+[[ -f "$SCRIPT_DIR/lib/license.sh" ]] && . "$SCRIPT_DIR/lib/license.sh"
+
+DOMAIN="$(get_env DOMAIN xray.local)"
+
+# ---------- Pause menunggu input ----------
+pause() {
+    echo
+    read -rp " Tekan Enter untuk kembali..." dummy || true
+}
 
 # ---------- Tampilan header ----------
 show_header() {
@@ -18,8 +27,17 @@ ${CYAN}
 =============================================================${NC}
 EOF
     local active; active=$(users_count_active)
-    echo -e "  ${WHITE}Total user aktif:${NC} $active"
+    echo -e "  ${WHITE}Total user aktif:${NC} $active   ${WHITE}Bug aktif:${NC} $(bug_label_active)"
     echo
+}
+
+bug_label_active() {
+    local id line label
+    id="$(bug_active)"
+    [[ -z "$id" ]] && { echo "-"; return; }
+    line="$(bug_get "$id")"
+    IFS='|' read -r _ label _ <<< "$line"
+    echo "${label:-#$id}"
 }
 
 # ---------- Menu utama ----------
@@ -27,16 +45,18 @@ menu_main() {
     show_header
     echo -e "  ${WHITE}[1]${NC} Tambah user"
     echo -e "  ${WHITE}[2]${NC} Hapus user"
-    echo -e "  ${WHITE}[3]${NC} List user (aktif)"
-    echo -e "  ${WHITE}[4]${NC} Info akun user (config klien)"
-    echo -e "  ${WHITE}[5]${NC} Status layanan & Trafik"
+    echo -e "  ${WHITE}[3]${NC} List user (aktif + expired)"
+    echo -e "  ${WHITE}[4]${NC} Info akun user (link, QR, export)"
+    echo -e "  ${WHITE}[5]${NC} Status layanan & trafik per user"
     echo -e "  ${WHITE}[6]${NC} Ganti password user"
     echo -e "  ${WHITE}[7]${NC} Ubah expiry / perpanjang user"
-    echo -e "  ${WHITE}[8]${NC} Ganti bug host"
-    echo -e "  ${WHITE}[9]${NC} Backup sekarang"
-    echo -e "  ${WHITE}[10]${NC} Restore backup"
-    echo -e "  ${WHITE}[11]${NC} Ubah password lisensi panel"
-    echo -e "  ${WHITE}[12]${NC} Uninstall panel"
+    echo -e "  ${WHITE}[8]${NC} Bug & SNI (daftar / tambah / tes / aktif)"
+    echo -e "  ${WHITE}[9]${NC} Kelola domain, port, sertifikat"
+    echo -e "  ${WHITE}[10]${NC} Start / stop / restart layanan"
+    echo -e "  ${WHITE}[11]${NC} Backup sekarang"
+    echo -e "  ${WHITE}[12]${NC} Restore backup"
+    echo -e "  ${WHITE}[13]${NC} Ubah password lisensi panel"
+    echo -e "  ${WHITE}[14]${NC} Uninstall panel"
     echo -e "  ${WHITE}[0]${NC} Keluar"
     echo
     read -rp "  Pilih: " choice
@@ -48,11 +68,13 @@ menu_main() {
         5) menu_status ;;
         6) menu_passwd ;;
         7) menu_renew ;;
-        8) menu_bughost ;;
-        9) menu_backup ;;
-        10) menu_restore ;;
-        11) menu_license ;;
-        12) menu_uninstall ;;
+        8) menu_bug ;;
+        9) menu_domain ;;
+        10) menu_services ;;
+        11) menu_backup ;;
+        12) menu_restore ;;
+        13) menu_license ;;
+        14) menu_uninstall ;;
         0) exit 0 ;;
         *) menu_main ;;
     esac
@@ -62,6 +84,7 @@ menu_main() {
 menu_add() {
     show_header
     echo -e "${WHITE}-- Tambah user baru --${NC}"
+    local uname pass days exp protos uuid
     read -rp " Username baru: " uname
     [[ -z "$uname" ]] && { pause; return; }
     if ! valid_user_name "$uname"; then
@@ -77,22 +100,17 @@ menu_add() {
     read -rp " Expiry (hari, 0 = tanpa expiry): " days
     days="$(as_int "${days:-0}")"
     exp="$(expiry_from_days "$days")"
-    # protokol
-    echo -e " Pilih protokol (bisa banyak dipisah koma):"
-    echo -e " 1) vless   2) vmess   3) trojan"
+    echo -e " Pilih protokol (bisa banyak dipisah koma): 1) vless  2) vmess  3) trojan"
     read -rp " (default: vless,vmess,trojan): " protos
     protos="${protos:-vless,vmess,trojan}"
-    protos=$(echo "$protos" | tr ',' '
-' | sed -e 's/ //g' -e 's/^1$/vless/' -e 's/^2$/vmess/' -e 's/^3$/trojan/' | grep -v '^$' | tr '
-' ',' | sed 's/,$//')
+    protos=$(echo "$protos" | tr ',' '\n' | sed -e 's/ //g' -e 's/^1$/vless/' -e 's/^2$/vmess/' -e 's/^3$/trojan/' | grep -v '^$' | tr '\n' ',' | sed 's/,$//')
     [[ -z "$protos" ]] && protos="vless,vmess,trojan"
     uuid=$(uuid_gen)
     user_add "$uname" "$uuid" "$pass" "$exp" "$protos"
-    # tambah SSH
-    bash "$CODE_DIR/scripts/add-ssh-user.sh" "$uname" "$pass" "$days" >/dev/null 2>&1
-    # reconfig xray
+    if ! bash "$CODE_DIR/scripts/add-ssh-user.sh" "$uname" "$pass" "$days" >/dev/null 2>&1; then
+        msg_warn "User masuk DB, tapi user SSH gagal dibuat (jalankan sebagai root?)."
+    fi
     reload_xray && msg_ok "User $uname ditambah." || msg_err "User ditambah tapi reload Xray gagal."
-    # kirim notifikasi Telegram
     if tg_enabled; then
         tg_send "👤 User baru: <b>$uname</b>
 Expire: $(fmt_exp "$exp")
@@ -106,16 +124,16 @@ Domain: $DOMAIN"
 menu_del() {
     show_header
     echo -e "${WHITE}-- Hapus user --${NC}"
+    local uname yn
     read -rp " Username: " uname
     [[ -z "$uname" ]] && { pause; return; }
     if ! user_exists "$uname"; then
         msg_err "User tidak ada."; pause; return
     fi
     read -rp " Yakin hapus $uname? (y/N) " yn
-    if [[ "${yn,,}" != "y" ]]; then return; fi
+    if [[ "${yn,,}" != "y" ]]; then pause; return; fi
     user_del "$uname"
     userdel "$uname" 2>/dev/null || true
-    # reconfig xray
     reload_xray && msg_ok "User $uname dihapus." || msg_err "User dihapus tapi reload Xray gagal."
     if tg_enabled; then
         tg_send "❌ User dihapus: <b>$uname</b>"
@@ -126,35 +144,57 @@ menu_del() {
 # ---------- List user ----------
 menu_list() {
     show_header
-    echo -e "${WHITE}-- Daftar user aktif --${NC}"
-    local line u uuid pass exp proto
+    echo -e "${WHITE}-- Daftar user --${NC}"
+    local u uuid pass exp proto status
     if [[ ! -f "$USER_DB" ]] || [[ ! -s "$USER_DB" ]]; then
         echo "  (belum ada user)"
     else
-        printf "  %-12s %-38s %-12s %s\n" "Username" "UUID" "Expiry" "Protocols"
+        printf "  %-14s %-38s %-12s %-8s %s\n" "Username" "UUID" "Expiry" "Status" "Protocols"
         while IFS='|' read -r u uuid pass exp proto; do
-            if is_expired "$exp"; then continue; fi
-            printf "  %-12s %-38s %-12s %s\n" "$u" "$uuid" "$(fmt_exp "$exp")" "$proto"
+            [[ -z "$u" ]] && continue
+            if is_expired "$exp"; then status="EXPIRED"; else status="aktif"; fi
+            printf "  %-14s %-38s %-12s %-8s %s\n" "$u" "$uuid" "$(fmt_exp "$exp")" "$status" "$proto"
         done < "$USER_DB"
     fi
     pause
 }
 
-# ---------- Info user ----------
+# ---------- Info user: link + QR + export ----------
 menu_info() {
     show_header
     echo -e "${WHITE}-- Info akun user --${NC}"
+    local uname yn link out
     read -rp " Username: " uname
     [[ -z "$uname" ]] && { pause; return; }
     if ! user_exists "$uname"; then
         msg_err "User tidak ada."; pause; return
     fi
     echo
-    bash "$CODE_DIR/lib/gen-links.sh" "$uname"
+    bash "$CODE_DIR/lib/gen-links.sh" "$uname" || true
+    read -rp " Tampilkan QR? (y/N) " yn
+    if [[ "${yn,,}" == "y" ]]; then
+        if have_cmd qrencode; then
+            while IFS= read -r link; do
+                [[ -z "$link" ]] && continue
+                echo
+                echo "--- $(echo "$link" | cut -c1-60)... ---"
+                qrencode -t ANSIUTF8 -m 1 "$link" || true
+            done < <(bash "$CODE_DIR/lib/gen-links.sh" "$uname" --raw 2>/dev/null)
+        else
+            msg_warn "qrencode tidak terpasang."
+        fi
+    fi
+    read -rp " Simpan link ke file? (y/N) " yn
+    if [[ "${yn,,}" == "y" ]]; then
+        mkdir -p "$PANEL_DIR/exports"
+        out="$PANEL_DIR/exports/${uname}-$(date +%Y%m%d-%H%M%S).txt"
+        bash "$CODE_DIR/lib/gen-links.sh" "$uname" > "$out" 2>/dev/null || true
+        msg_ok "Disimpan: $out"
+    fi
     pause
 }
 
-# ---------- Status layanan & Trafik ----------
+# ---------- Status layanan & trafik ----------
 menu_status() {
     show_header
     echo -e "${WHITE}-- Status layanan --${NC}"
@@ -163,21 +203,31 @@ menu_status() {
     echo " Dropbear: $(svc status dropbear)"
     echo " Bot Telegram: $(svc status bot)"
     echo
+    echo -e "${WHITE}-- Trafik per user (API Xray) --${NC}"
+    local u _ _ exp _ up down any=0
+    if [[ -f "$USER_DB" ]]; then
+        while IFS='|' read -r u _ _ exp _; do
+            [[ -z "$u" ]] && continue
+            is_expired "$exp" && continue
+            IFS='|' read -r up down <<< "$(user_traffic "$u")"
+            if (( up > 0 || down > 0 )); then
+                printf "  %-16s ↑ %-10s ↓ %s\n" "$u" "$(fmt_bytes "$up")" "$(fmt_bytes "$down")"
+                any=1
+            fi
+        done < "$USER_DB"
+    fi
+    (( any == 0 )) && echo "  (belum ada pemakaian tercatat / Xray mati)"
+    echo
     if have_cmd vnstat; then
         echo " Trafik harian (vnstat):"
-        vnstat -d 2>/dev/null | tail -n +3 || echo " (vnstat tidak tersedia)"
-    else
-        echo " vnstat tidak terpasang. Install: apt install vnstat"
+        vnstat -d 2>/dev/null | tail -n +3 || true
+        echo
     fi
-    echo
-    # stats xray via API 10085 (tanpa socat/jq)
-    local stats name val shown=0
-    while IFS='|' read -r name val; do
-        [[ "$name" == *">>>traffic>>>"* ]] || continue
-        (( shown == 0 )) && { echo " Trafik per user:"; shown=1; }
-        printf "  %-24s %s\n" "$(echo "$name" | cut -d'>' -f3)" "$(fmt_bytes "$val")"
-    done < <(stats_raw "user>>>" 2>/dev/null || true)
-    (( shown == 0 )) && echo " (statistik Xray belum tersedia / Xray mati)"
+    local yn
+    read -rp " Reset statistik trafik semua user? (y/N) " yn
+    if [[ "${yn,,}" == "y" ]]; then
+        stats_reset "user>>>" && msg_ok "Statistik direset." || msg_warn "Xray API tidak bisa dihubungi."
+    fi
     pause
 }
 
@@ -185,6 +235,7 @@ menu_status() {
 menu_passwd() {
     show_header
     echo -e "${WHITE}-- Ganti password SSH user --${NC}"
+    local uname newpass tmp
     read -rp " Username: " uname
     [[ -z "$uname" ]] && { pause; return; }
     if ! user_exists "$uname"; then
@@ -194,10 +245,9 @@ menu_passwd() {
     if ! valid_password "$newpass"; then
         msg_err "Password tidak valid (kosong / mengandung '|' / karakter kontrol)."; pause; return
     fi
-    # ubah di DB
-    local tmp; tmp=$(mktemp)
-    awk -F'|' -v u="$uname" -v p="$newpass" 'BEGIN{OFS="|"} $1==u {$3=p} {print}' "$USER_DB" > "$tmp" && mv "$tmp" "$USER_DB"
-    # ubah di sistem
+    tmp=$(mktemp)
+    awk -F'|' -v u="$uname" -v p="$newpass" 'BEGIN{OFS="|"} $1==u {$3=p} {print}' "$USER_DB" > "$tmp" && cat "$tmp" > "$USER_DB"
+    rm -f "$tmp"
     echo "$uname:$newpass" | chpasswd 2>/dev/null || true
     msg_ok "Password $uname diubah."
     if tg_enabled; then
@@ -210,12 +260,13 @@ menu_passwd() {
 menu_renew() {
     show_header
     echo -e "${WHITE}-- Perpanjang / ubah expiry user --${NC}"
+    local uname oldexp days exp
     read -rp " Username: " uname
     [[ -z "$uname" ]] && { pause; return; }
     if ! user_exists "$uname"; then
         msg_err "User tidak ada."; pause; return
     fi
-    local oldexp; oldexp=$(user_get "$uname" | cut -d'|' -f4)
+    oldexp=$(user_get "$uname" | cut -d'|' -f4)
     echo " Expiry saat ini: $(fmt_exp "$oldexp")"
     read -rp " Expiry baru (hari, 0 = tanpa expiry): " days
     days="$(as_int "${days:-0}")"
@@ -229,17 +280,217 @@ menu_renew() {
     pause
 }
 
-# ---------- Ganti bug host ----------
-menu_bughost() {
+# ============================================================
+#  BUG & SNI
+# ============================================================
+menu_bug() {
     show_header
-    echo -e "${WHITE}-- Ganti bug host --${NC}"
-    echo " Bug host sekarang: $(get_env BUG_HOST '(tidak ada)')"
-    read -rp " Bug host baru (kosongkan untuk hapus): " bug
-    set_env BUG_HOST "$bug"
-    reload_xray && msg_ok "Bug host diubah menjadi: $bug" || msg_err "Reload Xray gagal"
-    if tg_enabled; then
-        tg_send "🪲 Bug host diubah: <b>$bug</b>"
+    echo -e "${WHITE}-- Bug & SNI --${NC}"
+    echo " Bug = host/domain 'jalan gratis' yang dipakai klien untuk menembus kuota."
+    echo " Tipe bug = DI MANA host bug ditempel di config (bukan port):"
+    echo "   SNI : ditempel di field sni/serverName. Wajib TLS. Network bebas."
+    echo "   WS  : ditempel di header Host. Jalan di WS & HTTPUpgrade, TLS/non-TLS."
+    echo "   WC  : wildcard, Host+SNI sekaligus lewat CDN. Wajib TLS, WS & HTTPUpgrade."
+    echo " Port & TLS/non-TLS diatur terpisah di menu domain/port."
+    echo
+    bug_table
+    echo
+    echo -e "  ${WHITE}[1]${NC} Tambah bug baru"
+    echo -e "  ${WHITE}[2]${NC} Tes bug (DNS/TCP/TLS/HTTP/WS)"
+    echo -e "  ${WHITE}[3]${NC} Hapus bug"
+    echo -e "  ${WHITE}[4]${NC} Jadikan bug aktif (dipakai link)"
+    echo -e "  ${WHITE}[5]${NC} Migrasi BUG_HOST lama"
+    echo -e "  ${WHITE}[0]${NC} Kembali"
+    local choice id
+    read -rp "  Pilih: " choice
+    case "$choice" in
+        1) menu_bug_add ;;
+        2) menu_bug_test ;;
+        3) menu_bug_del ;;
+        4) menu_bug_set ;;
+        5) id="$(bug_migrate)"; [[ -n "$id" ]] && msg_ok "BUG_HOST dimigrasi ke bug #$id." || msg_info "Tidak ada yang dimigrasi."; pause ;;
+        0) return ;;
+        *) menu_bug ;;
+    esac
+}
+
+menu_bug_add() {
+    show_header
+    echo -e "${WHITE}-- Tambah bug --${NC}"
+    local label t type host addr sni alpn yn insec path note id nets
+    read -rp " Label (mis. telkomsel-1): " label
+    [[ -z "$label" ]] && { pause; return; }
+    echo " Tipe bug (penempatan host):"
+    echo "   1) SNI  -> field sni/serverName   (wajib TLS)"
+    echo "   2) WS   -> header Host           (WS & HTTPUpgrade, TLS/non-TLS)"
+    echo "   3) WC   -> Host + SNI (wildcard/CDN, wajib TLS)"
+    read -rp " Pilih tipe [1-3]: " t
+    type="$(bug_type_norm "$t")"
+    [[ -z "$type" ]] && { msg_err "Tipe tidak valid."; pause; return; }
+    read -rp " Host bug: " host
+    [[ -z "$host" ]] && { msg_err "Host bug kosong."; pause; return; }
+    local def_addr="$DOMAIN" def_sni="-" def_insec="0"
+    [[ "$type" == "ws" || "$type" == "wc" ]] && def_addr="$host"
+    [[ "$type" == "sni" || "$type" == "wc" ]] && def_sni="$host"
+    [[ "$type" == "sni" || "$type" == "wc" ]] && def_insec="1"
+    read -rp " Address tujuan [default: $def_addr]: " addr
+    addr="${addr:-$def_addr}"
+    read -rp " SNI override [default: $def_sni]: " sni
+    sni="${sni:-$def_sni}"
+    read -rp " ALPN [default: http/1.1]: " alpn
+    alpn="${alpn:-http/1.1}"
+    read -rp " Allow insecure? (y/N) [default: $([[ "$def_insec" == 1 ]] && echo y || echo n)]: " yn
+    insec="$def_insec"
+    [[ "${yn,,}" == "y" ]] && insec="1"
+    [[ "${yn,,}" == "n" ]] && insec="0"
+    read -rp " Network yang diizinkan [default: $(bug_default_nets "$type")]: " nets
+    read -rp " Path override (kosong = pakai path route): " path
+    path="${path:--}"
+    read -rp " Catatan (opsional): " note
+    note="${note:--}"
+    id="$(bug_add "$label" "$type" "$host" "$addr" "$sni" "$alpn" "$insec" "$path" "$nets" "$note")"
+    msg_ok "Bug #$id ditambahkan."
+    read -rp " Jadikan bug aktif sekarang? (y/N) " yn
+    [[ "${yn,,}" == "y" ]] && { bug_set_active "$id"; msg_ok "Bug #$id aktif; link klien otomatis mengikuti."; }
+    pause
+}
+
+menu_bug_test() {
+    show_header
+    echo -e "${WHITE}-- Tes bug --${NC}"
+    bug_table
+    echo
+    local id host type sni path t line
+    read -rp " ID bug (kosong = tes host manual): " id
+    if [[ -n "$id" ]]; then
+        line="$(bug_get "$id")"
+        [[ -z "$line" ]] && { msg_err "Bug #$id tidak ada."; pause; return; }
+        IFS='|' read -r _ _ type host _ sni _ _ path _ _ <<< "$line"
+        [[ "$sni" == "-" || -z "$sni" ]] && sni="$host"
+        [[ "$path" == "-" || -z "$path" ]] && path="/health"
+    else
+        read -rp " Host: " host
+        [[ -z "$host" ]] && { pause; return; }
+        echo " Tipe: 1) SNI  2) WS  3) WC"
+        read -rp " Pilih [1-3, default 2]: " t
+        type="$(bug_type_norm "${t:-2}")"
+        read -rp " SNI [default: $host]: " sni
+        sni="${sni:-$host}"
+        path="/health"
     fi
+    echo
+    bash "$CODE_DIR/scripts/bug-test.sh" "$host" "$type" "$sni" "$path" || true
+    pause
+}
+
+menu_bug_del() {
+    show_header
+    echo -e "${WHITE}-- Hapus bug --${NC}"
+    bug_table
+    local id yn
+    read -rp " ID yang dihapus: " id
+    [[ -z "$id" ]] && { pause; return; }
+    if [[ -z "$(bug_get "$id")" ]]; then msg_err "Tidak ada bug #$id."; pause; return; fi
+    read -rp " Yakin hapus bug #$id? (y/N) " yn
+    [[ "${yn,,}" == "y" ]] || { pause; return; }
+    bug_del "$id"
+    msg_ok "Bug #$id dihapus."
+    pause
+}
+
+menu_bug_set() {
+    show_header
+    echo -e "${WHITE}-- Set bug aktif --${NC}"
+    bug_table
+    local id
+    read -rp " ID bug aktif (0 = tanpa bug): " id
+    [[ -z "$id" ]] && { pause; return; }
+    if [[ "$id" == "0" ]]; then
+        bug_set_active ""
+        msg_ok "Bug aktif dikosongkan (link pakai domain biasa)."
+    elif [[ -n "$(bug_get "$id")" ]]; then
+        bug_set_active "$id"
+        msg_ok "Bug #$id aktif. Link klien otomatis mengikuti bug ini."
+    else
+        msg_err "Bug #$id tidak ada."
+    fi
+    pause
+}
+
+# ============================================================
+#  DOMAIN / PORT / SERTIFIKAT
+# ============================================================
+menu_domain() {
+    show_header
+    echo -e "${WHITE}-- Kelola domain, port, sertifikat --${NC}"
+    echo " Domain        : $DOMAIN"
+    echo " Port TLS      : $(get_env PORT_TLS 443)"
+    echo " Port non-TLS  : $(get_env PORT_NONTLS 80)"
+    echo " Mode TLS      : $(case "$(get_env TLS_MODE 3)" in 1) echo '1 = TLS saja';; 2) echo '2 = non-TLS saja';; *) echo '3 = keduanya';; esac)"
+    echo " Path SSH-WS   : $(get_env SSH_WS_PATH /ssh)"
+    echo " Sertifikat    : $( [[ -s "$CERT_DIR/fullchain.pem" ]] && echo "ada di $CERT_DIR" || echo "belum ada (self-signed otomatis)" )"
+    echo
+    echo -e "  ${WHITE}[1]${NC} Ganti domain"
+    echo -e "  ${WHITE}[2]${NC} Ganti port TLS"
+    echo -e "  ${WHITE}[3]${NC} Ganti port non-TLS"
+    echo -e "  ${WHITE}[4]${NC} Ganti mode TLS (1/2/3)"
+    echo -e "  ${WHITE}[5]${NC} Ganti path SSH-WS"
+    echo -e "  ${WHITE}[6]${NC} Pasang sertifikat (fullchain + privkey)"
+    echo -e "  ${WHITE}[0]${NC} Kembali"
+    local choice v
+    read -rp "  Pilih: " choice
+    case "$choice" in
+        1) read -rp " Domain baru: " v; [[ -n "$v" ]] && set_env DOMAIN "$v" || true ;;
+        2) read -rp " Port TLS baru: " v; if valid_port "$v"; then set_env PORT_TLS "$v"; else msg_err "Port tidak valid."; fi ;;
+        3) read -rp " Port non-TLS baru: " v; if valid_port "$v"; then set_env PORT_NONTLS "$v"; else msg_err "Port tidak valid."; fi ;;
+        4) read -rp " Mode TLS (1=TLS, 2=non-TLS, 3=keduanya): " v; [[ "$v" =~ ^[123]$ ]] && set_env TLS_MODE "$v" || msg_err "Mode tidak valid." ;;
+        5) read -rp " Path SSH-WS (mis. /ssh): " v; if valid_route_path "$v"; then set_env SSH_WS_PATH "$v"; else msg_err "Path tidak valid."; fi ;;
+        6)
+            read -rp " Path fullchain.pem: " v
+            if [[ -s "$v" ]]; then mkdir -p "$CERT_DIR"; cp -f "$v" "$CERT_DIR/fullchain.pem"; else msg_err "File tidak ada."; fi
+            read -rp " Path privkey.pem: " v
+            if [[ -s "$v" ]]; then cp -f "$v" "$CERT_DIR/privkey.pem"; chmod 600 "$CERT_DIR/privkey.pem"; else msg_err "File tidak ada."; fi
+            ;;
+        0) return ;;
+        *) menu_domain; return ;;
+    esac
+    DOMAIN="$(get_env DOMAIN xray.local)"
+    if reload_nginx && reload_xray; then msg_ok "Konfigurasi diterapkan."; else msg_err "Sebagian konfigurasi gagal diterapkan (cek status)."; fi
+    pause
+}
+
+# ============================================================
+#  LAYANAN
+# ============================================================
+menu_services() {
+    show_header
+    echo -e "${WHITE}-- Layanan --${NC}"
+    echo " Xray     : $(svc status xray)"
+    echo " Nginx    : $(svc status nginx)"
+    echo " Dropbear : $(svc status dropbear)"
+    echo " Bot      : $(svc status bot)"
+    echo
+    echo -e "  ${WHITE}[1]${NC} Restart semua"
+    echo -e "  ${WHITE}[2]${NC} Restart Xray"
+    echo -e "  ${WHITE}[3]${NC} Restart Nginx"
+    echo -e "  ${WHITE}[4]${NC} Restart Dropbear"
+    echo -e "  ${WHITE}[5]${NC} Restart Bot"
+    echo -e "  ${WHITE}[6]${NC} Stop semua"
+    echo -e "  ${WHITE}[7]${NC} Start semua"
+    echo -e "  ${WHITE}[0]${NC} Kembali"
+    local choice s
+    read -rp "  Pilih: " choice
+    case "$choice" in
+        1) for s in xray nginx dropbear bot; do echo "$s: $(svc restart "$s" 2>&1)"; done ;;
+        2) echo "xray: $(svc restart xray 2>&1)" ;;
+        3) echo "nginx: $(svc restart nginx 2>&1)" ;;
+        4) echo "dropbear: $(svc restart dropbear 2>&1)" ;;
+        5) echo "bot: $(svc restart bot 2>&1)" ;;
+        6) for s in xray nginx dropbear bot; do echo "$s: $(svc stop "$s" 2>&1)"; done ;;
+        7) for s in nginx dropbear xray bot; do echo "$s: $(svc start "$s" 2>&1)"; done ;;
+        0) return ;;
+        *) menu_services; return ;;
+    esac
     pause
 }
 
@@ -247,7 +498,13 @@ menu_bughost() {
 menu_backup() {
     show_header
     echo -e "${WHITE}-- Backup sekarang --${NC}"
-    local out; out=$(do_backup) || { msg_err "Backup gagal."; pause; return; }
+    local pass out
+    read -rsp " Password enkripsi (kosong = tanpa enkripsi): " pass; echo
+    if [[ -n "$pass" ]]; then
+        out="$(BACKUP_PASS="$pass" do_backup "$BACKUP_DIR" --encrypt)" || { msg_err "Backup gagal."; pause; return; }
+    else
+        out="$(do_backup)" || { msg_err "Backup gagal."; pause; return; }
+    fi
     msg_ok "Backup sukses: $out"
     backup_prune 7
     if tg_enabled; then
@@ -260,13 +517,12 @@ menu_backup() {
 menu_restore() {
     show_header
     echo -e "${WHITE}-- Restore backup --${NC}"
-    local backups=()
-    while IFS= read -r f; do backups+=("$f"); done < <(find "$BACKUP_DIR" -maxdepth 1 -name 'netmedia-backup-*.tar.gz' -o -name 'netmedia-backup-*.tar.gz.enc' 2>/dev/null | sort -r)
+    local backups=() i n yn f
+    while IFS= read -r f; do backups+=("$f"); done < <(find "$BACKUP_DIR" -maxdepth 1 \( -name 'netmedia-backup-*.tar.gz' -o -name 'netmedia-backup-*.tar.gz.enc' \) 2>/dev/null | sort -r)
     if [[ ${#backups[@]} -eq 0 ]]; then
         msg_err "Tidak ada file backup."; pause; return
     fi
     echo " Pilih file backup:"
-    local i
     for i in "${!backups[@]}"; do
         printf "  [%2d] %s\n" "$i" "$(basename "${backups[$i]}")"
     done
@@ -274,7 +530,8 @@ menu_restore() {
     if ! [[ "$n" =~ ^[0-9]+$ ]] || [[ "$n" -ge ${#backups[@]} ]]; then
         msg_err "Pilihan tidak valid."; pause; return
     fi
-    local f="${backups[$n]}" tmp="" pass=""
+    local pick="${backups[$n]}" tmp="" pass=""
+    f="$pick"
     if [[ "$f" == *.enc ]]; then
         read -rsp " Password decrypt: " pass; echo
         tmp="$(mktemp "${TMPDIR:-/tmp}/restore.XXXXXX").tar.gz"
@@ -288,22 +545,19 @@ menu_restore() {
         [[ -n "$tmp" ]] && rm -f "$tmp"
         pause; return
     fi
-    # stop layanan dulu
-    svc stop xray >/dev/null 2>&1
-    svc stop nginx >/dev/null 2>&1
-    svc stop dropbear >/dev/null 2>&1
-    svc stop bot >/dev/null 2>&1
-    # ekstrak
+    svc stop xray >/dev/null 2>&1 || true
+    svc stop nginx >/dev/null 2>&1 || true
+    svc stop dropbear >/dev/null 2>&1 || true
+    svc stop bot >/dev/null 2>&1 || true
     tar -xzf "$f" -C "${NB:-/}" || { msg_err "Ekstrak gagal."; [[ -n "$tmp" ]] && rm -f "$tmp"; pause; return; }
     [[ -n "$tmp" ]] && rm -f "$tmp"
-    # start kembali
-    svc start nginx
-    svc start dropbear
-    svc start xray
-    svc start bot
+    svc start nginx || true
+    svc start dropbear || true
+    svc start xray || true
+    svc start bot || true
     msg_ok "Restore selesai."
     if tg_enabled; then
-        tg_send "🔄 Restore panel dilakukan dari backup: $(basename "${backups[$n]}")"
+        tg_send "🔄 Restore panel dilakukan dari backup: $(basename "$pick")"
     fi
     pause
 }
@@ -313,14 +567,16 @@ menu_license() {
     show_header
     echo -e "${WHITE}-- Ganti password lisensi installer --${NC}"
     echo " Password ini diminta saat menjalankan install.sh"
-    echo " Password saat ini: $(get_env LICENSE_PASS '(belum diset)')"
+    if [[ -n "$(get_env LICENSE_PASS '')" ]]; then
+        echo " Status: password sudah diganti dari default (hash tersimpan)."
+    else
+        echo " Status: masih memakai password default installer."
+    fi
+    local pass
     read -rsp " Password baru (kosong = batal): " pass; echo
     [[ -z "$pass" ]] && { msg_info "Dibatalkan."; pause; return; }
-    # Simpan hash SHA-256 agar tidak plain-text
-    local h; h=$(printf '%s' "$pass" | sha256sum | awk '{print $1}')
-    set_env LICENSE_PASS "$h"
+    license_set "$pass"
     msg_ok "Password lisensi diubah."
-    log "license password changed"
     if tg_enabled; then
         tg_send "🔐 Password lisensi installer diubah"
     fi
@@ -331,35 +587,27 @@ menu_license() {
 menu_uninstall() {
     show_header
     echo -e "${WHITE}-- Uninstall panel --${NC}"
+    local yn delusers u s
     read -rp " Konfirmasi hapus seluruh panel? (y/N) " yn
     if [[ "${yn,,}" != "y" ]]; then pause; return; fi
     read -rp " Hapus juga semua user? (y/N) " delusers
     if [[ "${delusers,,}" == "y" ]]; then
-        # hapus user SSH
         while IFS='|' read -r u _ _ _ _; do
+            [[ -z "$u" ]] && continue
             userdel "$u" 2>/dev/null || true
         done < "$USER_DB"
     fi
-    # stop & disable systemd service
+    for s in xray nginx dropbear bot; do svc stop "$s" >/dev/null 2>&1 || true; done
     if have_systemd; then
-        systemctl stop netmedia-xray netmedia-dropbear netmedia-bot 2>/dev/null || true
         systemctl disable netmedia-xray netmedia-dropbear netmedia-bot 2>/dev/null || true
         rm -f /etc/systemd/system/netmedia-*.service
         systemctl daemon-reload
     fi
-    # hapus crontab
-    (crontab -l 2>/dev/null | grep -v "$PANEL_DIR/scripts/backup.sh") | crontab -
-    # hapus file
-    rm -rf "$PANEL_DIR" "$CODE_DIR" /usr/local/bin/xray 2>/dev/null || true
+    (crontab -l 2>/dev/null | grep -v "$PANEL_DIR/scripts/" | grep -v "$CODE_DIR/scripts/") | crontab - 2>/dev/null || true
+    rm -rf "$PANEL_DIR" "$CODE_DIR" /usr/local/bin/xray /usr/local/bin/netmedia 2>/dev/null || true
     msg_ok "Uninstall selesai. File di $CODE_DIR dan $PANEL_DIR sudah dihapus."
     pause
     exit 0
-}
-
-# ---------- Pause menunggu input ----------
-pause() {
-    echo
-    read -rp " Tekan Enter untuk kembali..." dummy
 }
 
 # ---------- Jalankan ----------

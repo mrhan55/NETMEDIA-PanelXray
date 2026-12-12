@@ -40,19 +40,47 @@ Setelah instalasi, login ke server dan ketik `netmedia` untuk menu utama.
 
 ```
 NETMEDIA-PanelXray
-1. Tambah user
-2. Hapus user
-3. Daftar user
-4. Info user (link config)
-5. Perpanjang user
-6. Ganti password user
-7. Ubah bug host (SNI)
-8. Backup manual
-9. Restart Xray / Nginx / Dropbear
-10. Status layanan
-11. Ganti password installer
-12. Keluar
+ 1. Tambah user
+ 2. Hapus user
+ 3. List user (aktif + expired)
+ 4. Info akun user (link, QR, export)
+ 5. Status layanan & trafik per user
+ 6. Ganti password user
+ 7. Ubah expiry / perpanjang user
+ 8. Bug & SNI (daftar / tambah / tes / aktif)
+ 9. Kelola domain, port, sertifikat
+10. Start / stop / restart layanan
+11. Backup sekarang
+12. Restore backup
+13. Ubah password lisensi panel
+14. Uninstall panel
+ 0. Keluar
 ```
+
+### Bug: SNI vs WS vs WC
+
+Satu hal yang sering tertukar: **port dan TLS/non-TLS itu lapisan transport**, sedangkan **tipe bug itu lapisan penempatan host di config**. Ketiganya bisa dikombinasikan, tapi tidak semuanya valid.
+
+| Aspek | Artinya |
+|---|---|
+| Port / TLS Mode | hanya pintu masuk: port 443 (TLS), port 80 (non-TLS), atau keduanya |
+| Network | bentuk koneksi di dalam port itu: `ws`, `httpupgrade`, `grpc` |
+| Tipe bug | di field mana host "jalan gratis" ditempel |
+
+| Tipe | Ditempel di | Wajib TLS? | Network yang masuk akal |
+|---|---|---|---|
+| `sni` | `sni` / `serverName` | ya | semua (`ws`, `httpupgrade`, `grpc`) |
+| `ws`  | header `Host` | tidak | `ws`, `httpupgrade` |
+| `wc`  | `Host` + `sni` (wildcard lewat CDN) | ya | `ws`, `httpupgrade` |
+
+Karena itu forum memisahkan bug jadi 3 tipe: yang berbeda bukan port-nya, tapi **mode config mana yang dioverride**. Bug WS tidak berguna di gRPC (gRPC tidak membawa header Host seperti HTTP/1.1), dan bug SNI tidak berguna bila koneksi non-TLS (tidak ada handshake TLS yang membawa SNI).
+
+Tipe bug sekarang menentukan otomatis:
+- field mana yang dioverride (`sni` saja, `Host` saja, atau keduanya),
+- apakah link non-TLS masih dibuat (bug SNI/WC hanya TLS),
+- network mana yang dilewati (bug WS/WC melewati gRPC).
+
+Admin cukup menambah bug dan memilih tipenya; link klien mengikuti bug aktif tanpa menyunting manual. Untuk tes cepat: menu 8 lalu pilih 2, atau langsung `bash scripts/bug-test.sh HOST TIPE SNI PATH`.
 
 ### Bot Telegram
 
