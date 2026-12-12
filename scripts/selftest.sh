@@ -166,6 +166,20 @@ set_env TLS_MODE 3
 # hapus bug aktif -> BUG_ACTIVE kosong
 bug_del "$ID_SNI"
 [[ -z "$(bug_active)" ]] && ok "hapus bug aktif mengosongkan BUG_ACTIVE" || bad "hapus bug aktif mengosongkan BUG_ACTIVE"
+
+# generate per bug: --bug ID memaksa bug tertentu, --bug "" = polos, --bug 99 = error
+ID2="$(bug_add "paksa" ws "forced.test" "" "" "" 0)"
+L="$(bash "$BASE/lib/gen-links.sh" budi --bug "$ID2" --raw 2>&1)"
+printf '%s\n' "$L" | grep -q 'host=forced.test' && ok "--bug ID memaksa bug tertentu" || bad "--bug ID memaksa bug tertentu"
+printf '%s\n' "$L" | grep -q 'sni=panel.test' && ok "bug WS di TLS tetap pakai SNI panel" || bad "bug WS di TLS tetap pakai SNI panel"
+L="$(bash "$BASE/lib/gen-links.sh" budi --bug "" --raw 2>&1)"
+! printf '%s\n' "$L" | grep -q 'forced.test' && ok "--bug '' menghasilkan config polos" || bad "--bug '' menghasilkan config polos"
+if bash "$BASE/lib/gen-links.sh" budi --bug 99 --raw >/dev/null 2>&1; then
+    bad "--bug 99 harus error"
+else
+    ok "--bug 99 error (bug tidak ada)"
+fi
+bug_del "$ID2"
 bug_del "$ID_WS"; bug_del "$ID_WC"
 
 echo

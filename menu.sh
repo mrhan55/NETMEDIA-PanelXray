@@ -163,14 +163,29 @@ menu_list() {
 menu_info() {
     show_header
     echo -e "${WHITE}-- Info akun user --${NC}"
-    local uname yn link out
+    local uname yn link out choice args
     read -rp " Username: " uname
     [[ -z "$uname" ]] && { pause; return; }
     if ! user_exists "$uname"; then
         msg_err "User tidak ada."; pause; return
     fi
+
+    # ---- Pilih bug untuk generate config ini ----
     echo
-    bash "$CODE_DIR/lib/gen-links.sh" "$uname" || true
+    echo -e " ${WHITE}Pilih bug untuk config ini:${NC}"
+    bug_table
+    echo "   0) Tanpa bug (config polos)"
+    local def; def="$(bug_active)"
+    read -rp " Pilih [Enter = bug aktif $( [[ -n "$def" ]] && echo "#$def" || echo '-') / 0 = tanpa bug]: " choice
+    args=()
+    if [[ "$choice" == "0" ]]; then
+        args=(--bug "")
+    elif [[ -n "$choice" ]]; then
+        args=(--bug "$choice")
+    fi
+
+    echo
+    bash "$CODE_DIR/lib/gen-links.sh" "$uname" "${args[@]+"${args[@]}"}" || { msg_err "Generate gagal (bug tidak valid?)."; pause; return; }
     read -rp " Tampilkan QR? (y/N) " yn
     if [[ "${yn,,}" == "y" ]]; then
         if have_cmd qrencode; then
@@ -179,7 +194,7 @@ menu_info() {
                 echo
                 echo "--- $(echo "$link" | cut -c1-60)... ---"
                 qrencode -t ANSIUTF8 -m 1 "$link" || true
-            done < <(bash "$CODE_DIR/lib/gen-links.sh" "$uname" --raw 2>/dev/null)
+            done < <(bash "$CODE_DIR/lib/gen-links.sh" "$uname" "${args[@]+"${args[@]}"}" --raw 2>/dev/null)
         else
             msg_warn "qrencode tidak terpasang."
         fi
@@ -188,7 +203,7 @@ menu_info() {
     if [[ "${yn,,}" == "y" ]]; then
         mkdir -p "$PANEL_DIR/exports"
         out="$PANEL_DIR/exports/${uname}-$(date +%Y%m%d-%H%M%S).txt"
-        bash "$CODE_DIR/lib/gen-links.sh" "$uname" > "$out" 2>/dev/null || true
+        bash "$CODE_DIR/lib/gen-links.sh" "$uname" "${args[@]+"${args[@]}"}" > "$out" 2>/dev/null || true
         msg_ok "Disimpan: $out"
     fi
     pause

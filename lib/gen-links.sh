@@ -23,11 +23,12 @@ USER_NAME="${1:-}"
 shift || true
 MODE="full"
 BUG_ID=""
+BUG_EXPLICIT=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --raw)  MODE="raw" ;;
         --json) MODE="json" ;;
-        --bug)  BUG_ID="${2:-}"; shift ;;
+        --bug)  BUG_ID="${2:-}"; BUG_EXPLICIT=1; shift ;;
         *)      ;;
     esac
     shift
@@ -61,6 +62,7 @@ if [[ -n "$BUG_ID" ]]; then
         P_TLS="$(bug_params_sec "$BUGLINE" tls)"
         P_NONE="$(bug_params_sec "$BUGLINE" none)"
     else
+        [[ "$BUG_EXPLICIT" == "1" ]] && { msg_err "Bug #$BUG_ID tidak ditemukan."; exit 1; }
         BUG_ID=""
     fi
 fi

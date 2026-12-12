@@ -82,6 +82,8 @@ Tipe bug sekarang menentukan otomatis:
 
 Admin cukup menambah bug dan memilih tipenya; link klien mengikuti bug aktif tanpa menyunting manual. Untuk tes cepat: menu 8 lalu pilih 2, atau langsung `bash scripts/bug-test.sh HOST TIPE SNI PATH`.
 
+Saat generate link di menu 4, panel menampilkan daftar bug dan meminta pilihan: nomor bug tertentu, `0` untuk config polos, atau Enter untuk mengikuti bug aktif. Pilihan itu hanya berlaku untuk config yang di-generate saat itu; akun tetap polos dan tidak menyimpan bug. Lewat CLI: `bash lib/gen-links.sh USER --bug ID` (ID kosong = polos, ID tidak dikenal = error).
+
 ### Bot Telegram
 
 Jika token bot diberikan, Anda dapat mengendalikan panel dari Telegram dengan perintah:

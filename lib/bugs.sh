@@ -200,6 +200,9 @@ bug_params_sec() {  # bug_params_sec LINE SEC
 
     if [[ "$sec" != "tls" ]]; then
         sni=""; alpn=""; insec="0"
+    elif [[ -z "$sni" ]]; then
+        # TLS tapi bug hanya mengatur Host: SNI tetap domain panel agar handshake valid
+        sni="$domain"
     fi
     echo "${addr}|${sni}|${hosthdr}|${alpn}|${insec}|${path}"
 }
