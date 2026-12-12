@@ -86,7 +86,15 @@ Saat generate link di menu 4, panel menampilkan daftar bug dan meminta pilihan: 
 
 ### Bot Telegram
 
-Jika token bot diberikan, Anda dapat mengendalikan panel dari Telegram dengan perintah:
+Bot punya tiga lapis navigasi (semua lewat tombol, tanpa harus mengetik `/`):
+
+- **Reply Keyboard** tetap di bawah chat: `👤 User`, `🐛 Generate`, `📊 Status`, `💾 Backup`.
+- **Command Menu** (`/` di Telegram) berisi perintah yang sama dengan menu teks.
+- **Inline Keyboard** di setiap pesan menu, diedit di tempat (tidak menumpuk pesan).
+
+Menu utama (`/start` atau `/menu`) menawarkan: User (list semua, tambah akun, info/generate, hapus), Generate akun (pilih bug dulu, `0` = config polos), Status layanan (detail service + trafik + tombol restart per layanan), Backup (file .tar.gz terenkripsi dikirim sebagai dokumen), dan Trafik per user.
+
+Perintah teks tetap bekerja:
 
 ```
 /add USER PASS DAY
@@ -95,11 +103,11 @@ Jika token bot diberikan, Anda dapat mengendalikan panel dari Telegram dengan pe
 /info USER
 /renew USER DAY
 /passwd USER PASS
-/bughost HOST
+/bug / /bughost HOST
 /status
 /backup
 /restart
-/traffic (coming soon)
+/traffic
 ```
 
 ### Backups
