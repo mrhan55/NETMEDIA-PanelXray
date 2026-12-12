@@ -7,7 +7,7 @@ Dilengkapi SSH over WebSocket, menu TUI, bot Telegram, backup otomatis, dan inst
 
 - Instalasi cepat: satu perintah `bash <(curl -sL https://raw.githubusercontent.com/mrhan55/NETMEDIA-PanelXray/refs/heads/main/install.sh)`
 - Support sistem **systemd** dan **sandbox** (non‑systemd) tanpa `pkill` dan `jq`
-- Lisensi: password installer default `katsuki`; bisa diubah setelah instalasi
+- Lisensi: installer meminta password lisensi; bisa diubah setelah instalasi
 - Dukungan Cloudflare TLS wildcard (DNS-01) via acme.sh
 - Bot Telegram untuk manajemen user dan backup
 - Backup otomatis harian + hapus otomatis > 7 hari
@@ -22,7 +22,7 @@ sudo -i
 bash <(curl -sL https://raw.githubusercontent.com/mrhan55/NETMEDIA-PanelXray/refs/heads/main/install.sh)
 ```
 Selama instalasi, Anda akan diminta:
-1. Password installer (default: `katsuki`)
+1. Password installer (diberikan oleh pemilik panel)
 2. Domain (misal: `publik.example.com`)
 3. Mode TLS (1: TLS only, 2: non‑TLS only, 3: keduanya)
 4. Cloudflare API Token (opsional, untuk wildcard cert)
@@ -31,6 +31,30 @@ Selama instalasi, Anda akan diminta:
 7. Port‑port
 
 Setelah selesai, jalankan `netmedia` untuk membuka menu, atau periksa status dengan `svc status xray`.
+
+### Update (aman, data lama tidak berubah)
+
+```bash
+sudo -i
+bash install.sh --update          # dari folder repo yang sudah di-clone
+# atau
+bash <(curl -sL https://raw.githubusercontent.com/mrhan55/NETMEDIA-PanelXray/refs/heads/main/install.sh) --update
+```
+
+Yang dijaga saat `--update`:
+- Backup otomatis dibuat dulu (`backups/pre-update-<waktu>.tar.gz`).
+- Setting tunnel, path, port, token bot, dan IP tersimpan dipakai apa adanya (tanpa prompt yang bisa mengubahnya).
+- Akun user/admin **tidak** dibuat ulang atau dihapus.
+- `apt` dilewati kalau dependensi sudah ada.
+- Di akhir, hash `users.db`, `bugs.db`, dan `env` dibandingkan dengan sebelum update.
+
+Ingin sekalian mengubah setting? Pakai `--update --reconfigure`.
+Opsi lain: `--yes` (tanpa konfirmasi), `--no-deps` (lewati apt).
+Mode update hanya jalan kalau sudah ada instalasi lama; kalau belum, jalankan instalasi biasa.
+
+### Bootstrap otomatis (opsional)
+
+Kalau `install.sh` dijalankan tanpa folder `lib/` di sampingnya (misalnya `curl | bash`), script akan mengunduh repo ke folder sementara lalu melanjutkan. Di instalasi repo lengkap blok ini dilewati total. Matikan paksa dengan `NETMEDIA_NO_BOOTSTRAP=1`.
 
 ## Cara Menggunakan
 

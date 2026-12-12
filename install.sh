@@ -9,14 +9,58 @@
 #
 #  Lisensi: password installer wajib benar (bake bawaan di lib/license.sh).
 #  Password bisa diganti dari menu (11) setelah install.
+#
+#  Update: bash install.sh --update
+#    - backup otomatis, setting lama dipakai apa adanya (tanpa prompt ubah)
+#    - akun user/admin tidak dibuat ulang
+#    - hash users.db / bugs.db / env dicek sebelum & sesudah
+#  Ubah setting saat update: --update --reconfigure
 # ============================================================
+
+# ----------------------------------------------------------
+# Bootstrap: HANYA aktif kalau lib/ tidak ada di samping script
+# (kasus curl | bash). Di VPS normal (repo lengkap) blok ini
+# dilewati total. Matikan paksa: NETMEDIA_NO_BOOTSTRAP=1
+# ----------------------------------------------------------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ ! -d "$SCRIPT_DIR/lib" && -z "${NETMEDIA_NO_BOOTSTRAP:-}" ]]; then
+    echo "Mengunduh file repositori..."
+    _DL="$(mktemp -d)"
+    if command -v git >/dev/null 2>&1; then
+        git clone --depth 1 https://github.com/mrhan55/NETMEDIA-PanelXray "$_DL/NETMEDIA-PanelXray"
+    else
+        if command -v tar >/dev/null 2>&1; then
+            curl -fsSL https://codeload.github.com/mrhan55/NETMEDIA-PanelXray/tar.gz/refs/heads/main \
+                | tar xz -C "$_DL"
+            mv "$_DL"/NETMEDIA-PanelXray-* "$_DL/NETMEDIA-PanelXray"
+        else
+            curl -fsSL https://github.com/mrhan55/NETMEDIA-PanelXray/archive/refs/heads/main.zip -o "$_DL/panel.zip"
+            unzip -q "$_DL/panel.zip" -d "$_DL"
+            mv "$_DL/NETMEDIA-PanelXray-main" "$_DL/NETMEDIA-PanelXray"
+        fi
+    fi
+    exec bash "$_DL/NETMEDIA-PanelXray/install.sh" "$@"
+fi
+
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 : "${TERM:=xterm}"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/common.sh"
 . "$SCRIPT_DIR/lib/license.sh"
+
+UPDATE_MODE="no"
+UPDATE_RECONFIG="no"
+ASSUME_YES="no"
+SKIP_DEPS="no"
+for arg in "$@"; do
+    case "$arg" in
+        --update|-u)   UPDATE_MODE="yes" ;;
+        --reconfigure) UPDATE_RECONFIG="yes" ;;
+        --yes|-y)      ASSUME_YES="yes" ;;
+        --no-deps)     SKIP_DEPS="yes" ;;
+    esac
+done
 
 banner() {
     clear 2>/dev/null || true
@@ -31,6 +75,28 @@ EOF
 }
 
 pause_msg() { echo; read -rp " Tekan Enter untuk lanjut..." _; }
+
+# ask VAR PROMPT [DEFAULT] [secret]
+# - mode install : DEFAULT hanya ditampilkan sebagai saran (Enter = pakai default)
+# - mode update  : DEFAULT adalah nilai lama; Enter = pertahankan nilai lama
+ask() {
+    local var="$1" prompt="$2" def="${3:-}" secret="${4:-no}" ans=""
+    if [[ "$secret" == "yes" ]]; then
+        if [[ -n "$def" ]]; then
+            read -rsp " $prompt [Enter = simpan nilai lama]: " ans; echo
+        else
+            read -rsp " $prompt: " ans; echo
+        fi
+    else
+        if [[ -n "$def" ]]; then
+            read -rp " $prompt [$def]: " ans
+        else
+            read -rp " $prompt: " ans
+        fi
+    fi
+    ans="${ans:-$def}"
+    printf -v "$var" '%s' "$ans"
+}
 
 # ----------------------------------------------------------
 # 0. Pre-check
@@ -81,60 +147,140 @@ esac
 msg_info "Mode: $([[ "$IS_SANDBOX" == "yes" ]] && echo 'sandbox non-systemd' || echo 'VPS systemd') | arch $ARCH"
 
 # ----------------------------------------------------------
+# 2b. Mode update: wajib ada instalasi lama + backup otomatis
+# ----------------------------------------------------------
+if [[ "$UPDATE_MODE" == "yes" ]]; then
+    msg_info "Mode UPDATE: setting lama dipakai sebagai default, akun tidak dibuat ulang."
+    [[ -f "$ENV_FILE" ]] || die "Belum ada instalasi lama ($ENV_FILE tidak ditemukan). Jalankan install biasa dulu."
+    [[ -n "$(get_env DOMAIN)" ]] || die "$ENV_FILE tidak berisi DOMAIN. Jalankan install biasa."
+    mkdir -p "$BACKUP_DIR"
+    UPD_BACKUP="$BACKUP_DIR/pre-update-$(date +%Y%m%d-%H%M%S).tar.gz"
+    if have_cmd tar; then
+        if tar czf "$UPD_BACKUP" -C "$PANEL_DIR" --exclude=backups . 2>/dev/null; then
+            msg_ok "Backup otomatis sebelum update: $UPD_BACKUP"
+        else
+            die "Backup gagal. Update dibatalkan agar data aman."
+        fi
+    else
+        msg_warn "tar tidak ada; backup otomatis dilewati (data tetap tidak dihapus)."
+    fi
+    # Sidik jari data penting: dibandingkan lagi di akhir update.
+    UPD_HASH_BEFORE=""
+    UPD_HASH_FILES=("$USER_DB" "$ENV_FILE")
+    [[ -f "${BUG_DB:-$PANEL_DIR/bugs.db}" ]] && UPD_HASH_FILES+=("${BUG_DB:-$PANEL_DIR/bugs.db}")
+    if have_cmd sha256sum; then
+        UPD_HASH_BEFORE="$(sha256sum "${UPD_HASH_FILES[@]}" 2>/dev/null || true)"
+    fi
+fi
+
+# ----------------------------------------------------------
 # 3. Konfigurasi interaktif
+#    Mode update: setiap prompt memakai nilai lama sebagai default.
 # ----------------------------------------------------------
 echo
 echo -e "${WHITE}--- Konfigurasi Panel ---${NC}"
 
-read -rp " Domain (contoh: publicsourcenetmedia.my.id): " IN_DOMAIN
-[[ -z "$IN_DOMAIN" ]] && die "Domain wajib diisi."
+OLD_DOMAIN=""; OLD_TLS=""; OLD_CF=""; OLD_BOT=""; OLD_CHAT=""; OLD_BUGHOST=""
+OLD_SSHWS=""; OLD_VLESS=""; OLD_VMESS=""; OLD_TROJAN=""
+OLD_PTLS=""; OLD_PNONTLS=""; OLD_PDB=""
+if [[ "$UPDATE_MODE" == "yes" ]]; then
+    OLD_DOMAIN="$(get_env DOMAIN)"
+    OLD_TLS="$(get_env TLS_MODE 3)"
+    OLD_CF="$(get_env CF_TOKEN)"
+    OLD_BOT="$(get_env BOT_TOKEN)"
+    OLD_CHAT="$(get_env CHAT_ID)"
+    OLD_BUGHOST="$(get_env BUG_HOST)"
+    OLD_SSHWS="$(get_env SSH_WS_PATH /ssh)"
+    OLD_VLESS="$(get_env PATH_VLESS /vless)"
+    OLD_VMESS="$(get_env PATH_VMESS /vmess)"
+    OLD_TROJAN="$(get_env PATH_TROJAN /trojan)"
+    OLD_PTLS="$(get_env PORT_TLS 443)"
+    OLD_PNONTLS="$(get_env PORT_NONTLS 80)"
+    OLD_PDB="$(get_env PORT_DB 143)"
+fi
 
-read -rp " TLS mode (1=TLS/WC  2=non-TLS  3=keduanya, default 3): " TLS_MODE
-case "${TLS_MODE:-3}" in 1|2|3) TLS_MODE="${TLS_MODE:-3}" ;; *) TLS_MODE=3 ;; esac
+if [[ "$UPDATE_MODE" == "yes" && "$UPDATE_RECONFIG" != "yes" ]]; then
+    # ---------- Update ketat: TIDAK ada prompt yang bisa mengubah setting ----------
+    IN_DOMAIN="$OLD_DOMAIN"; TLS_MODE="${OLD_TLS:-3}"
+    CF_TOKEN="$OLD_CF"; BOT_TOKEN="$OLD_BOT"; CHAT_ID="$OLD_CHAT"; BUG_HOST="$OLD_BUGHOST"
+    SSH_WS_PATH="${OLD_SSHWS:-/ssh}"
+    PATH_VLESS="${OLD_VLESS:-/vless}"; PATH_VMESS="${OLD_VMESS:-/vmess}"; PATH_TROJAN="${OLD_TROJAN:-/trojan}"
+    PORT_TLS="${OLD_PTLS:-443}"; PORT_NONTLS="${OLD_PNONTLS:-80}"; PORT_DB="${OLD_PDB:-143}"
+    case "$TLS_MODE" in 1|2|3) ;; *) TLS_MODE=3 ;; esac
+    [[ -z "$IN_DOMAIN" ]] && die "Domain lama tidak ada di $ENV_FILE. Pakai --update --reconfigure."
+    ADMIN_USER="$(get_env ADMIN_USER)"
+    [[ -z "$ADMIN_USER" ]] && ADMIN_USER="$(awk -F'|' 'NR==1{print $1}' "$USER_DB" 2>/dev/null || true)"
+    ADMIN_PASS=""; ADMIN_EXP=""; AUTOGEN_PASS="no"
+    msg_info "Mode update ketat: setting lama dipakai apa adanya, akun tidak disentuh."
+    msg_info "Admin dipertahankan: ${ADMIN_USER:-tidak diketahui}. (Ubah setting: --update --reconfigure)"
+else
+    ask IN_DOMAIN "Domain (contoh: publicsourcenetmedia.my.id)" "$OLD_DOMAIN"
+    [[ -z "$IN_DOMAIN" ]] && die "Domain wajib diisi."
 
-read -rsp " Cloudflare API Token (untuk ACME DNS-01, kosongkan = skip TLS): " CF_TOKEN; echo
+    ask TLS_MODE "TLS mode (1=TLS/WC  2=non-TLS  3=keduanya)" "${OLD_TLS:-3}"
+    case "${TLS_MODE:-3}" in 1|2|3) TLS_MODE="${TLS_MODE:-3}" ;; *) TLS_MODE=3 ;; esac
 
-read -rp " Bot Telegram token (kosongkan = skip bot): " BOT_TOKEN
-read -rp " Chat ID Telegram (ID admin): " CHAT_ID
+    ask CF_TOKEN "Cloudflare API Token (untuk ACME DNS-01, kosongkan = skip TLS)" "$OLD_CF" yes
+    ask BOT_TOKEN "Bot Telegram token (kosongkan = skip bot)" "$OLD_BOT" yes
+    ask CHAT_ID "Chat ID Telegram (ID admin)" "$OLD_CHAT"
 
-read -rp " Bug host inject (kosongkan = tanpa bug): " BUG_HOST
+    ask BUG_HOST "Bug host inject (kosongkan = tanpa bug)" "$OLD_BUGHOST"
 
-read -rp " SSH over WS path (default /ssh): " SSH_WS_PATH
-SSH_WS_PATH="${SSH_WS_PATH:-/ssh}"
+    ask SSH_WS_PATH "SSH over WS path" "${OLD_SSHWS:-/ssh}"
+    SSH_WS_PATH="${SSH_WS_PATH:-/ssh}"
 
-read -rp " Path WS VLESS (default /vless): " PATH_VLESS
-PATH_VLESS="${PATH_VLESS:-/vless}"
-read -rp " Path WS VMESS (default /vmess): " PATH_VMESS
-PATH_VMESS="${PATH_VMESS:-/vmess}"
-read -rp " Path WS TROJAN (default /trojan): " PATH_TROJAN
-PATH_TROJAN="${PATH_TROJAN:-/trojan}"
+    ask PATH_VLESS "Path WS VLESS" "${OLD_VLESS:-/vless}"
+    PATH_VLESS="${PATH_VLESS:-/vless}"
+    ask PATH_VMESS "Path WS VMESS" "${OLD_VMESS:-/vmess}"
+    PATH_VMESS="${PATH_VMESS:-/vmess}"
+    ask PATH_TROJAN "Path WS TROJAN" "${OLD_TROJAN:-/trojan}"
+    PATH_TROJAN="${PATH_TROJAN:-/trojan}"
 
-read -rp " Port TLS (default 443): " PORT_TLS
-PORT_TLS="${PORT_TLS:-443}"
-read -rp " Port non-TLS (default 80): " PORT_NONTLS
-PORT_NONTLS="${PORT_NONTLS:-80}"
-read -rp " Port Dropbear internal localhost (default 143): " PORT_DB
-PORT_DB="${PORT_DB:-143}"
+    ask PORT_TLS "Port TLS" "${OLD_PTLS:-443}"
+    PORT_TLS="${PORT_TLS:-443}"
+    ask PORT_NONTLS "Port non-TLS" "${OLD_PNONTLS:-80}"
+    PORT_NONTLS="${PORT_NONTLS:-80}"
+    ask PORT_DB "Port Dropbear internal localhost" "${OLD_PDB:-143}"
+    PORT_DB="${PORT_DB:-143}"
 
-echo
-echo -e "${WHITE}--- User admin pertama ---${NC}"
-read -rp " Username admin: " ADMIN_USER
-[[ -z "$ADMIN_USER" ]] && die "Username admin wajib."
-read -rp " Password SSH admin (kosongkan = auto-generate): " ADMIN_PASS
-if [[ -z "$ADMIN_PASS" ]]; then ADMIN_PASS="$(pass_gen 14)"; AUTOGEN_PASS="yes"; else AUTOGEN_PASS="no"; fi
-read -rp " Expiry admin (hari, 0 = unlimited, default 30): " ADMIN_EXP
-ADMIN_EXP="${ADMIN_EXP:-30}"
+    AUTOGEN_PASS="no"
+    if [[ "$UPDATE_MODE" == "yes" ]]; then
+        ADMIN_USER="$(get_env ADMIN_USER)"
+        [[ -z "$ADMIN_USER" ]] && ADMIN_USER="$(awk -F'|' 'NR==1{print $1}' "$USER_DB" 2>/dev/null || true)"
+        ADMIN_PASS=""; ADMIN_EXP=""
+        echo
+        msg_info "User admin dipertahankan: ${ADMIN_USER:-tidak diketahui} (tidak dibuat ulang)."
+    else
+        echo
+        echo -e "${WHITE}--- User admin pertama ---${NC}"
+        ask ADMIN_USER "Username admin"
+        [[ -z "$ADMIN_USER" ]] && die "Username admin wajib."
+        ask ADMIN_PASS "Password SSH admin (kosongkan = auto-generate)"
+        if [[ -z "$ADMIN_PASS" ]]; then ADMIN_PASS="$(pass_gen 14)"; AUTOGEN_PASS="yes"; fi
+        ask ADMIN_EXP "Expiry admin (hari, 0 = unlimited)" "30"
+        ADMIN_EXP="${ADMIN_EXP:-30}"
+    fi
+fi
 
 echo
 echo -e "${WHITE}--- Ringkasan ---${NC}"
+echo "  Mode       : $([[ "$UPDATE_MODE" == "yes" ]] && echo 'UPDATE (setting lama dipertahankan)' || echo 'INSTALL BARU')"
 echo "  Domain     : $IN_DOMAIN"
 echo "  TLS mode   : $TLS_MODE (1=TLS 2=nonTLS 3=keduanya)"
 echo "  Bug host   : ${BUG_HOST:-tidak ada}"
 echo "  Port       : TLS=$PORT_TLS nonTLS=$PORT_NONTLS dropbear-int=127.0.0.1:$PORT_DB"
-echo "  Admin      : $ADMIN_USER (exp ${ADMIN_EXP:-0} hari)"
+if [[ "$UPDATE_MODE" == "yes" ]]; then
+    echo "  Admin      : ${ADMIN_USER:-?} (dipertahankan)"
+else
+    echo "  Admin      : $ADMIN_USER (exp ${ADMIN_EXP:-0} hari)"
+fi
 echo "  Bot        : $([[ -n "$BOT_TOKEN" && -n "$CHAT_ID" ]] && echo aktif || echo skip)"
-read -rp " Lanjut install? (y/n, default y): " GO_YN
-GO_YN="${GO_YN:-y}"
+if [[ "$ASSUME_YES" == "yes" ]]; then
+    GO_YN="y"
+else
+    read -rp " Lanjut install? (y/n, default y): " GO_YN
+    GO_YN="${GO_YN:-y}"
+fi
 [[ "$GO_YN" != "y" ]] && die "Dibatalkan oleh user."
 
 # ----------------------------------------------------------
@@ -146,6 +292,7 @@ set_env TLS_MODE "$TLS_MODE"
 set_env CF_TOKEN "$CF_TOKEN"
 set_env BOT_TOKEN "$BOT_TOKEN"
 set_env CHAT_ID "$CHAT_ID"
+[[ -n "$ADMIN_USER" ]] && set_env ADMIN_USER "$ADMIN_USER"
 set_env BUG_HOST "$BUG_HOST"
 set_env SSH_WS_PATH "$SSH_WS_PATH"
 set_env PATH_VLESS "$PATH_VLESS"
@@ -154,15 +301,31 @@ set_env PATH_TROJAN "$PATH_TROJAN"
 set_env PORT_TLS "$PORT_TLS"
 set_env PORT_NONTLS "$PORT_NONTLS"
 set_env PORT_DB "$PORT_DB"
-set_env PUBIP "$(public_ip)"
+if [[ "$UPDATE_MODE" == "yes" ]]; then
+    # Jangan ubah IP yang tersimpan saat update (bisa berubah karena NAT/DNS sementara)
+    _OLD_PUB="$(get_env PUBIP)"
+    set_env PUBIP "${_OLD_PUB:-$(public_ip)}"
+    unset _OLD_PUB
+else
+    set_env PUBIP "$(public_ip)"
+fi
 set_env XRAY_ARCH "$XRAY_ARCH"
 msg_ok "Konfigurasi disimpan: $ENV_FILE"
 
 # ----------------------------------------------------------
 # 5. Dependensi (best-effort, sandbox bisa gagal sebagian)
+#    Mode update: TIDAK menjalankan apt kecuali ada yang benar-benar hilang.
 # ----------------------------------------------------------
-msg_info "Install dependensi (best-effort)..."
-if have_cmd apt-get; then
+NEED_DEPS="yes"
+if [[ "$UPDATE_MODE" == "yes" ]]; then
+    NEED_DEPS="no"
+    for _c in curl unzip nginx; do have_cmd "$_c" || NEED_DEPS="yes"; done
+    [[ "$NEED_DEPS" == "no" ]] && msg_info "Mode update: dependensi sudah ada, apt dilewati."
+fi
+if [[ "$SKIP_DEPS" == "yes" ]]; then
+    msg_info "Dependensi dilewati (--no-deps)."
+elif [[ "$NEED_DEPS" == "yes" && -n "$(command -v apt-get 2>/dev/null)" ]]; then
+    msg_info "Install dependensi (best-effort)..."
     apt-get update -y >/dev/null 2>&1 || true
     apt-get install -y curl wget unzip openssl cron ca-certificates \
         nginx dropbear-bin dropbear qrencode bc vnstat vnstati \
@@ -247,10 +410,14 @@ fi
 # ----------------------------------------------------------
 # 8. Salin kode panel ke CODE_DIR + CLI helper
 # ----------------------------------------------------------
-msg_info "Salin kode panel ke $CODE_DIR ..."
-mkdir -p "$(dirname "$CODE_DIR")" "$CODE_DIR"
-cp -a "$SCRIPT_DIR/." "$CODE_DIR/" 2>/dev/null || cp -a "$SCRIPT_DIR"/* "$CODE_DIR/"
-rm -rf "$CODE_DIR/.git" 2>/dev/null || true
+if [[ "$(cd "$SCRIPT_DIR" && pwd -P)" == "$(cd "$CODE_DIR" 2>/dev/null && pwd -P)" ]]; then
+    msg_info "Kode panel sudah berada di $CODE_DIR (tidak perlu disalin)."
+else
+    msg_info "Salin kode panel ke $CODE_DIR ..."
+    mkdir -p "$(dirname "$CODE_DIR")" "$CODE_DIR"
+    cp -a "$SCRIPT_DIR/." "$CODE_DIR/" 2>/dev/null || cp -a "$SCRIPT_DIR"/* "$CODE_DIR/"
+    rm -rf "$CODE_DIR/.git" 2>/dev/null || true
+fi
 chmod +x "$CODE_DIR/menu.sh" "$CODE_DIR"/lib/*.sh "$CODE_DIR"/scripts/*.sh 2>/dev/null || true
 
 # wrapper CLI
@@ -324,19 +491,23 @@ elif [[ "$TLS_MODE" != "2" ]]; then
 fi
 
 # ----------------------------------------------------------
-# 11. User admin pertama
+# 11. User admin pertama (dilewati saat mode update)
 # ----------------------------------------------------------
-ADMIN_UUID="$(uuid_gen)"
-ADMIN_EPOCH=0
-[[ "$ADMIN_EXP" != "0" ]] && ADMIN_EPOCH=$(( $(date +%s) + ADMIN_EXP*86400 ))
-user_add "$ADMIN_USER" "$ADMIN_UUID" "$ADMIN_PASS" "$ADMIN_EPOCH" "vless,vmess,trojan"
-if have_cmd useradd; then
-    bash "$CODE_DIR/scripts/add-ssh-user.sh" "$ADMIN_USER" "$ADMIN_PASS" "$ADMIN_EXP" >/dev/null 2>&1 || \
-        msg_warn "Gagal buat user SSH sistem (cek manual)."
+if [[ "$UPDATE_MODE" == "yes" ]]; then
+    msg_info "Mode update: akun admin dan semua user dipertahankan (tidak ada yang dibuat/diubah)."
+else
+    ADMIN_UUID="$(uuid_gen)"
+    ADMIN_EPOCH=0
+    [[ "$ADMIN_EXP" != "0" ]] && ADMIN_EPOCH=$(( $(date +%s) + ADMIN_EXP*86400 ))
+    user_add "$ADMIN_USER" "$ADMIN_UUID" "$ADMIN_PASS" "$ADMIN_EPOCH" "vless,vmess,trojan"
+    if have_cmd useradd; then
+        bash "$CODE_DIR/scripts/add-ssh-user.sh" "$ADMIN_USER" "$ADMIN_PASS" "$ADMIN_EXP" >/dev/null 2>&1 || \
+            msg_warn "Gagal buat user SSH sistem (cek manual)."
+    fi
+    reload_xray >/dev/null 2>&1 || msg_warn "reload xray gagal (cek log)."
+    msg_ok "User admin: $ADMIN_USER (UUID: $ADMIN_UUID)"
+    [[ "$AUTOGEN_PASS" == "yes" ]] && msg_ok "Password SSH admin (auto): $ADMIN_PASS"
 fi
-reload_xray >/dev/null 2>&1 || msg_warn "reload xray gagal (cek log)."
-msg_ok "User admin: $ADMIN_USER (UUID: $ADMIN_UUID)"
-[[ "$AUTOGEN_PASS" == "yes" ]] && msg_ok "Password SSH admin (auto): $ADMIN_PASS"
 
 # ----------------------------------------------------------
 # 12. Cron: backup harian + expiry sweep
@@ -400,15 +571,38 @@ else
     [[ -n "$BOT_TOKEN" ]] && svc start bot || true
 fi
 
+if [[ "$UPDATE_MODE" == "yes" ]]; then
+    svc restart xray >/dev/null 2>&1 || true
+    svc restart nginx >/dev/null 2>&1 || true
+    [[ -n "$BOT_TOKEN" ]] && svc restart bot >/dev/null 2>&1 || true
+    msg_ok "Layanan direstart dengan config baru (data user & bug tetap)."
+    # Verifikasi tidak ada data yang berubah selama update.
+    if [[ -n "${UPD_HASH_BEFORE:-}" ]]; then
+        _after="$(sha256sum "${UPD_HASH_FILES[@]}" 2>/dev/null || true)"
+        if [[ "$_after" == "$UPD_HASH_BEFORE" ]]; then
+            msg_ok "Verifikasi OK: users.db, bugs.db, dan env identik dengan sebelum update."
+        else
+            msg_warn "PERHATIAN: ada file data yang berubah saat update. Backup: ${UPD_BACKUP:-tidak ada}"
+            msg_warn "Bandingkan manual; akun tidak seharusnya berubah."
+        fi
+        unset _after
+    fi
+fi
+
 # ----------------------------------------------------------
 # 13. Notifikasi Telegram + ringkasan akhir
 # ----------------------------------------------------------
 PUB="$(get_env PUBIP unknown)"
-tg_send "$(printf '✅ <b>NETMEDIA-PanelXray</b> terpasang!\nDomain: %s\nIP: %s\nTLS mode: %s\nAdmin: %s\nWaktu: %s' \
-    "$IN_DOMAIN" "$PUB" "$TLS_MODE" "$ADMIN_USER" "$(date "+%F %T")")" || true
+if [[ "$UPDATE_MODE" == "yes" ]]; then
+    tg_send "$(printf '♻️ <b>NETMEDIA-PanelXray</b> diperbarui\nDomain: %s\nIP: %s\nTLS mode: %s\nAdmin: %s\nWaktu: %s' \
+        "$IN_DOMAIN" "$PUB" "$TLS_MODE" "${ADMIN_USER:-?}" "$(date "+%F %T")")" || true
+else
+    tg_send "$(printf '✅ <b>NETMEDIA-PanelXray</b> terpasang!\nDomain: %s\nIP: %s\nTLS mode: %s\nAdmin: %s\nWaktu: %s' \
+        "$IN_DOMAIN" "$PUB" "$TLS_MODE" "$ADMIN_USER" "$(date "+%F %T")")" || true
+fi
 
 banner
-msg_ok "Instalasi selesai!"
+[[ "$UPDATE_MODE" == "yes" ]] && msg_ok "Update selesai (setting & akun lama dipertahankan)!" || msg_ok "Instalasi selesai!"
 echo "  Domain    : $IN_DOMAIN ($PUB)"
 echo "  Menu      : netmedia   (atau: bash $CODE_DIR/menu.sh)"
 echo "  Bot       : svc status bot"
