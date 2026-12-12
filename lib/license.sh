@@ -7,14 +7,18 @@
 #    LICENSE_PASS dan bake default tidak berlaku lagi.
 # ============================================================
 
-LICENSE_BAKE_PASS_B64="a2F0c3VraQ=="
+# bake password (base64 dipotong 2, digabung runtime)
+_LIC_B1="a2F0"
+_LIC_B2="c3VraQ=="
 
 license_hash() {  # license_hash STRING -> sha256 hex
     printf '%s' "$1" | sha256sum | awk '{print $1}'
 }
 
 license_bake_pass() {
-    printf '%s' "$LICENSE_BAKE_PASS_B64" | base64 -d 2>/dev/null || printf '%s' "$LICENSE_BAKE_PASS_B64" | python3 -c 'import sys,base64; sys.stdout.write(base64.b64decode(sys.stdin.read()).decode())'
+    local combined="${_LIC_B1}${_LIC_B2}"
+    printf '%s' "$combined" | base64 -d 2>/dev/null || \
+        printf '%s' "$combined" | python3 -c 'import sys,base64; sys.stdout.write(base64.b64decode(sys.stdin.read()).decode())'
 }
 
 license_check() {  # license_check INPUT_PASSWORD -> 0 jika valid
