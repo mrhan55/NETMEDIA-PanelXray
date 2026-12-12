@@ -167,14 +167,15 @@ bot_cb() {  # bot_cb CALLBACK_DATA -> isi CB_TEXT/CB_KB/CB_FILE
         ua)
             CB_TEXT="<b>Tambah akun</b>$(printf '\n')Pilih bug yang mau ditempel (0 = config polos):"
             CB_KB="$(kb_bugs "ab:" "u")" ;;
-        ab:*)
-            bid="${data#ab:}"
+        ab:*|ag:*)
+            bid="${data#*:}"
             bstate_set "add|$bid"
+            back="u"; [[ "$data" == ag:* ]] && back="main"
             CB_TEXT="<b>Tambah akun + bug #$(html_escape "$bid")</b>$(printf '\n')Kirim: <code>USER PASS DAY</code>$(printf '\n')Contoh: <code>budi rahasia 30</code>"
-            kb_new; kb_row "$(kb_btn "❌ Batal" "u")"; CB_KB="$(kb_out)" ;;
+            kb_new; kb_row "$(kb_btn "❌ Batal" "$back")"; CB_KB="$(kb_out)" ;;
         g)
             CB_TEXT="<b>Generate akun baru</b>$(printf '\n')Pilih bug (0 = polos):"
-            CB_KB="$(kb_bugs "ab:" "main")" ;;
+            CB_KB="$(kb_bugs "ag:" "main")" ;;
         ui:*|up:*)
             page="${data#*:}"
             CB_TEXT="<b>Pilih user</b> (halaman $(( page + 1 ))):"
