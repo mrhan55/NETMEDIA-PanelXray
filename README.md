@@ -21,6 +21,11 @@ Dilengkapi SSH over WebSocket, menu TUI, bot Telegram, backup otomatis, dan inst
 sudo -i
 bash <(curl -sL https://raw.githubusercontent.com/mrhan55/NETMEDIA-PanelXray/refs/heads/main/install.sh)
 ```
+Note: walau secara otomatis paket package requirements sudah include 
+      , bisa di lakukan manual
+```bash
+apt-get install -y curl wget unzip openssl cron ca-certificates nginx dropbear qrencode bc
+```
 Selama instalasi, Anda akan diminta:
 1. Password installer (diberikan oleh pemilik panel)
 2. Domain (misal: `publik.example.com`)
