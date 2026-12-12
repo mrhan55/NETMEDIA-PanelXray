@@ -7,7 +7,7 @@
 #  Support: VPS biasa (systemd) & sandbox unprivileged (non-systemd).
 #  Sandbox-safe: TANPA pkill (pakai kill via pidfile), tanpa jq/wajib.
 #
-#  Lisensi: password installer wajib benar (default bake: katsuki).
+#  Lisensi: password installer wajib benar (bake bawaan di lib/license.sh).
 #  Password bisa diganti dari menu (11) setelah install.
 # ============================================================
 set -euo pipefail
@@ -48,7 +48,12 @@ msg_info "Mulai instalasi NETMEDIA-PanelXray..."
 echo -e "${WHITE}--- Validasi Lisensi ---${NC}"
 ATTEMPTS=0
 while true; do
-    read -rsp " Password installer: " LPASS; echo
+    if ! read -rsp " Password installer: " LPASS; then
+        echo
+        msg_err "Input tidak tersedia (stdin tertutup). Instalasi dibatalkan."
+        exit 1
+    fi
+    echo
     if license_check "$LPASS"; then
         msg_ok "Lisensi valid."
         break
