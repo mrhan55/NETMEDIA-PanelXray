@@ -276,7 +276,7 @@ Backup harian (pukul 03:00) disimpan di `backups/` dan dikirim ke Telegram jika 
 
 ## Lisensi
 
-Password default dapat diubah melalui menu (opsi 11). Proyek ini open-source di bawah lisensi MIT.
+Password default dapat diubah melalui menu (opsi 13). Proyek ini open-source di bawah lisensi MIT.
 
 ## Kontribusi
 
