@@ -518,12 +518,10 @@ CRON_ADD() {
 }
 CRON_ADD "0 3 * * *" "$CODE_DIR/scripts/backup.sh >> $LOG_FILE 2>&1"
 CRON_ADD "*/10 * * * *" "$CODE_DIR/scripts/expiry-sweep.sh >> $LOG_FILE 2>&1"
-# watchdog: hanya untuk host tanpa systemd (sandbox/container/LXC tanpa init systemd)
-if ! have_systemd; then
-    CRON_ADD "@reboot" "sleep 20; bash $CODE_DIR/scripts/keepalive.sh"
-    CRON_ADD "* * * * *" "bash $CODE_DIR/scripts/keepalive.sh"
-    msg_ok "Watchdog keepalive terpasang (cron tiap menit + @reboot)."
-fi
+# watchdog: satu script, mode otomatis (systemd untuk VPS biasa, svc+cron untuk sandbox)
+CRON_ADD "@reboot" "sleep 20; bash $CODE_DIR/scripts/keepalive.sh"
+CRON_ADD "* * * * *" "bash $CODE_DIR/scripts/keepalive.sh"
+msg_ok "Watchdog keepalive terpasang (cron tiap menit + @reboot; mode dipilih otomatis)."
 msg_ok "Cron terpasang."
 
 # systemd unit (kalau ada)
