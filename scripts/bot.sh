@@ -53,8 +53,17 @@ answer_cb() {  # answer_cb CALLBACK_ID [TEXT]
 
 set_commands() {
     type bot_commands_json >/dev/null 2>&1 || return 0
-    curl -fsS --max-time 10 "$API/setMyCommands" \
-        --data-urlencode "commands=$(bot_commands_json)" >/dev/null 2>&1 || true
+    local json out i
+    json="$(bot_commands_json)"
+    for i in 1 2 3; do
+        out="$(curl -sS --max-time 10 "$API/setMyCommands" \
+            --data-urlencode "commands=$json" 2>&1)"
+        case "$out" in
+            *'"ok":true'*) echo "Command menu terdaftar."; return 0 ;;
+        esac
+        sleep 2
+    done
+    echo "PERINGATAN: setMyCommands gagal: ${out:-tanpa balasan}" >&2
 }
 
 send_file() {  # send_file CHAT_ID FILE [caption]

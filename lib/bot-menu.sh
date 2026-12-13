@@ -90,22 +90,23 @@ bot_text_main() {
     printf '%s\n' "<b>NETMEDIA PanelXray</b>" "Pilih menu di bawah, atau ketik /help."
 }
 reply_main() {
-    printf '%s' '{"keyboard":[["👤 User","🐛 Generate"],["📊 Status","💾 Backup"]],"resize_keyboard":true,"is_persistent":true}'
+    printf '%s' '{"keyboard":[["👤 User","🐛 Generate"],["📊 Status","💾 Backup"],["📈 Trafik"]],"resize_keyboard":true,"is_persistent":true}'
 }
 bot_commands_json() {
-    printf '%s' '{"commands":[
-{"command":"start","description":"Menu utama"},
-{"command":"menu","description":"Menu utama"},
-{"command":"list","description":"Daftar user"},
-{"command":"add","description":"Tambah akun: /add USER PASS HARI"},
-{"command":"info","description":"Info akun: /info USER"},
-{"command":"del","description":"Hapus akun: /del USER"},
-{"command":"bug","description":"Kelola bug/addon"},
-{"command":"status","description":"Status layanan panel"},
-{"command":"traffic","description":"Trafik per user"},
-{"command":"backup","description":"Backup database"},
-{"command":"restart","description":"Restart layanan"},
-{"command":"help","description":"Bantuan"}]}'
+    printf '%s' '{"commands":['
+    printf '%s' '{"command":"start","description":"Menu utama"},'
+    printf '%s' '{"command":"menu","description":"Menu utama"},'
+    printf '%s' '{"command":"list","description":"Daftar user"},'
+    printf '%s' '{"command":"add","description":"Tambah akun: /add USER PASS HARI"},'
+    printf '%s' '{"command":"info","description":"Info akun: /info USER"},'
+    printf '%s' '{"command":"del","description":"Hapus akun: /del USER"},'
+    printf '%s' '{"command":"bug","description":"Kelola bug/addon"},'
+    printf '%s' '{"command":"status","description":"Status layanan panel"},'
+    printf '%s' '{"command":"traffic","description":"Trafik per user"},'
+    printf '%s' '{"command":"backup","description":"Backup database"},'
+    printf '%s' '{"command":"restart","description":"Restart layanan"},'
+    printf '%s' '{"command":"help","description":"Bantuan"}'
+    printf '%s' ']}'
 }
 
 kb_main() {
@@ -130,10 +131,17 @@ bot_status_text() {
 
 kb_status() {
     kb_new
-    kb_row "$(kb_btn "🔄 Refresh" "st")"
+    kb_row "$(kb_btn "🔄 Refresh" "st")" "$(kb_btn "📈 Trafik" "tr")"
+    kb_row "$(kb_btn "↻ Restart layanan" "rsm")"
+    kb_row "$(kb_btn "⬅️ Kembali" "main")"
+    kb_out
+}
+
+kb_restart() {
+    kb_new
     kb_row "$(kb_btn "↻ Xray" "rs:xray")" "$(kb_btn "↻ Nginx" "rs:nginx")"
     kb_row "$(kb_btn "↻ Bot" "rs:bot")" "$(kb_btn "↻ Dropbear" "rs:dropbear")"
-    kb_row "$(kb_btn "⬅️ Kembali" "main")"
+    kb_row "$(kb_btn "⬅️ Kembali" "st")"
     kb_out
 }
 
@@ -175,8 +183,12 @@ bot_cb() {  # bot_cb CALLBACK_DATA -> isi CB_TEXT/CB_KB/CB_FILE
             CB_TEXT="<b>Tambah akun + bug #$(html_escape "$bid")</b>$(printf '\n')Kirim: <code>USER PASS DAY</code>$(printf '\n')Contoh: <code>budi rahasia 30</code>"
             kb_new; kb_row "$(kb_btn "❌ Batal" "$back")"; CB_KB="$(kb_out)" ;;
         g)
-            CB_TEXT="<b>Generate akun baru</b>$(printf '\n')Pilih bug (0 = polos):"
-            CB_KB="$(kb_bugs "ag:" "main")" ;;
+            CB_TEXT="<b>Generate config</b>$(printf '\n')Pilih user dulu:"
+            CB_KB="$(kb_users "gb:" 0 "gup" "main")" ;;
+        gup:*)
+            page="${data#*:}"
+            CB_TEXT="<b>Pilih user</b> (halaman $(( page + 1 ))):"
+            CB_KB="$(kb_users "gb:" "$page" "gup" "main")" ;;
         ui:*|up:*)
             page="${data#*:}"
             CB_TEXT="<b>Pilih user</b> (halaman $(( page + 1 ))):"
@@ -227,6 +239,9 @@ bot_cb() {  # bot_cb CALLBACK_DATA -> isi CB_TEXT/CB_KB/CB_FILE
         st)
             CB_TEXT="<b>Status layanan</b>"$'\n'"<pre>$(bot_status_text)</pre>"
             CB_KB="$(kb_status)" ;;
+        rsm)
+            CB_TEXT="<b>Restart layanan</b> - pilih layanan yang mau di-restart:"
+            CB_KB="$(kb_restart)" ;;
         rs:*)
             u="${data#rs:}"
             svc restart "$u" >/dev/null 2>&1 || true
@@ -264,6 +279,7 @@ bot_reply_to_cb() {  # bot_reply_to_cb TEXT -> cetak callback data (kosong jika 
         "🐛 Generate") echo "g" ;;
         "📊 Status")   echo "st" ;;
         "💾 Backup")   echo "bk" ;;
+        "📈 Trafik")   echo "tr" ;;
         *)             echo "" ;;
     esac
 }
