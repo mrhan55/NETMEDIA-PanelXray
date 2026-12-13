@@ -223,7 +223,8 @@ spec_block() {  # spec_block PROTO NET ROUTE_PATH SEC
 }
 
 emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
-    echo "=====-XRAY/NETMEDIA======="
+    local skip_aktif="${1:-0}"
+    echo "=====-XRAY&SSH by NETMEDIA======="
     echo "Remarks : $U"
     echo "Domain  : $DOMAIN"
     echo "Uuid/Id : $UUID"
@@ -262,6 +263,7 @@ emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
     echo "================================="
     echo "allowInsecure: false   fingerprint: $FP"
     echo "================================="
+    if [[ "$skip_aktif" != "1" ]]; then
     echo "MODE AKTIF (server ini):"
     local sec addr sni hosthdr alpn insec bpath rpath port tlsval
     for proto in ${PROTOS//,/ }; do
@@ -288,8 +290,11 @@ emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
             done
         done < <(route_table)
     done
+    fi
+    if [[ "$skip_aktif" != "1" ]]; then
     echo "================================="
     ssh_block
+    fi
     echo "================================="
     case "$TLS_MODE" in
         1) echo "Catatan: non-TLS tidak aktif di server ini (TLS_MODE=1)." ;;
@@ -334,7 +339,7 @@ route_label() {  # route_label PROTO NET SEC -> label rute
         grpc)        tag="gRPC" ;;
         *)           tag="$tr" ;;
     esac
-    local s=""; [[ "$sec" == "none" ]] && s="-NT"
+    local s=""; [[ "$sec" == "none" ]] && s="-nTLS"
     echo "$(echo "$proto" | tr '[:lower:]' '[:upper:]')-${tag}${s}"
 }
 
@@ -372,6 +377,25 @@ emit_sec() {  # emit_sec tls|none [show_head]
     return 0
 }
 
+# ---------- Detail: template generate akun (Xray + SSH) ----------
+detail_links() {  # detail_links: #LABEL-user / link / garis, persis template
+    local proto tr path iport label sec ln
+    for sec in tls none; do
+        sec_allowed "$sec" || continue
+        while IFS='|' read -r proto tr path iport label; do
+            [[ -z "$proto" ]] && continue
+            [[ "$PROTOS" == *"$proto"* ]] || continue
+            net_allowed "$tr" || continue
+            ln="$(build_one "$proto" "$tr" "$path" "$iport" "$sec")"
+            [[ -z "$ln" ]] && continue
+            echo "#$(route_label "$proto" "$tr" "$sec")-${U}"
+            echo "$ln"
+            echo "================================="
+        done < <(route_table)
+    done
+    ssh_block
+}
+
 # ---------- Ringkasan JSON per-mode ----------
 json_routes() {
     local first=1 proto tr path iport label sec addr sni hosthdr alpn insec bpath
@@ -407,6 +431,10 @@ case "$MODE" in
             emit_spec_all
         elif (( WITH_SPEC == 2 )); then
             emit_spec_brief
+        elif (( DETAIL )); then
+            emit_spec_brief 1
+            echo
+            detail_links
         else
             emit_sec tls 0
             emit_sec none 0
