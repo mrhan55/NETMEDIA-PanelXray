@@ -340,6 +340,14 @@ nginx_running() {
     return 1
 }
 
+# ---------- Cloudflare Tunnel (dipasang installer, panel hanya memantau) ----------
+cf_token_file() { echo "$NB/etc/cloudflared.token"; }
+cf_tunnel_status() {  # ringkas untuk menu service
+    if grep -qs '^cloudflared$' /proc/[0-9]*/comm 2>/dev/null; then echo "running"; return 0; fi
+    if have_systemd && systemctl is-active --quiet cloudflared 2>/dev/null; then echo "running (systemd)"; return 0; fi
+    if [[ -s "$(cf_token_file)" ]]; then echo "stopped (token terpasang)"; else echo "-"; fi
+}
+
 _start_dropbear() {
     if have_systemd; then systemctl start netmedia-dropbear 2>/dev/null || return 1; echo "started (systemd)"; return 0; fi
     local pid; pid="$(pid_from_file dropbear)"

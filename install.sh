@@ -139,6 +139,12 @@ IS_SANDBOX="no"
 have_systemd || IS_SANDBOX="yes"
 ARCH="$(uname -m)"
 case "$ARCH" in
+    x86_64|amd64)  CFL_ARCH="amd64" ;;
+    aarch64|arm64) CFL_ARCH="arm64" ;;
+    armv7l|armv6l) CFL_ARCH="arm" ;;
+    *)             CFL_ARCH="amd64" ;;
+esac
+case "$ARCH" in
     x86_64)  XRAY_ARCH="64" ;;
     aarch64|arm64) XRAY_ARCH="arm64-v8a" ;;
     armv7l)  XRAY_ARCH="arm32-v7a" ;;
@@ -202,7 +208,7 @@ fi
 if [[ "$UPDATE_MODE" == "yes" && "$UPDATE_RECONFIG" != "yes" ]]; then
     # ---------- Update ketat: TIDAK ada prompt yang bisa mengubah setting ----------
     IN_DOMAIN="$OLD_DOMAIN"; TLS_MODE="${OLD_TLS:-3}"
-    CF_TOKEN="$OLD_CF"; BOT_TOKEN="$OLD_BOT"; CHAT_ID="$OLD_CHAT"; BUG_HOST="$OLD_BUGHOST"
+    CF_TOKEN="$OLD_CF"; CF_TUNNEL_TOKEN="$(get_env CF_TOKEN_NGCF_TUNNEL)"; BOT_TOKEN="$OLD_BOT"; CHAT_ID="$OLD_CHAT"; BUG_HOST="$OLD_BUGHOST"
     SSH_WS_PATH="${OLD_SSHWS:-/ssh}"
     PATH_VLESS="${OLD_VLESS:-/vless}"; PATH_VMESS="${OLD_VMESS:-/vmess}"; PATH_TROJAN="${OLD_TROJAN:-/trojan}"
     PORT_TLS="${OLD_PTLS:-443}"; PORT_NONTLS="${OLD_PNONTLS:-80}"; PORT_DB="${OLD_PDB:-143}"
@@ -223,6 +229,8 @@ else
     ask CF_TOKEN "Cloudflare API Token (untuk ACME DNS-01, kosongkan = skip TLS)" "$OLD_CF" yes
     ask BOT_TOKEN "Bot Telegram token (kosongkan = skip bot)" "$OLD_BOT" yes
     ask CHAT_ID "Chat ID Telegram (ID admin)" "$OLD_CHAT"
+
+    ask CF_TUNNEL_TOKEN "Cloudflare Tunnel token (opsional, kosongkan = skip; dari Zero Trust -> Tunnels)" "" yes
 
     ask BUG_HOST "Bug host inject (kosongkan = tanpa bug)" "$OLD_BUGHOST"
 
@@ -389,6 +397,50 @@ else
     msg_ok "Xray sudah terpasang: $("$XRAY_BIN" version 2>/dev/null | awk 'NR==1{print $2}')"
 fi
 
+# ----------------------------------------------------------
+# 7b. Cloudflare Tunnel (kalau token diisi di bagian interaktif)
+#     Token: Zero Trust -> Networks -> Tunnels -> run token
+#     Disimpan di /etc/cloudflared.token (mode 600) - panel hanya memantau.
+# ----------------------------------------------------------
+if [[ -n "${CF_TUNNEL_TOKEN:-}" ]]; then
+    CF_BIN="$NB/usr/local/bin/cloudflared"
+    if ! have_cmd cloudflared && [[ ! -x "$CF_BIN" ]]; then
+        msg_info "Download cloudflared..."
+        CF_URL="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${CFL_ARCH:-amd64}"
+        mkdir -p "$NB/usr/local/bin"
+        if curl -fsSL --retry 3 "$CF_URL" -o "$CF_BIN"; then
+            chmod +x "$CF_BIN"; msg_ok "cloudflared terpasang."
+        else
+            msg_warn "Gagal download cloudflared (tunnel dilewati)."
+            CF_TUNNEL_TOKEN=""
+        fi
+    fi
+    if [[ -n "$CF_TUNNEL_TOKEN" ]]; then
+        mkdir -p "$NB/etc"
+        printf '%s\n' "$CF_TUNNEL_TOKEN" > "$(cf_token_file)"
+        chmod 600 "$(cf_token_file)"
+        set_env CF_TOKEN_NGCF_TUNNEL "$CF_TUNNEL_TOKEN"
+        msg_ok "Token tunnel disimpan di $(cf_token_file)."
+        if have_systemd; then
+            CFB="$(command -v cloudflared 2>/dev/null || echo "$CF_BIN")"
+            cat > /etc/systemd/system/cloudflared.service <<EOF
+[Unit]
+Description=Cloudflare Tunnel
+After=network.target
+
+[Service]
+ExecStart=$CFB tunnel --no-autoupdate run --token-file $(cf_token_file)
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+            systemctl daemon-reload || true
+            systemctl enable --now cloudflared >/dev/null 2>&1 || true
+        fi
+    fi
+fi
 # ----------------------------------------------------------
 # 7. Dropbear (SSH internal utk SSH-over-WS)
 # ----------------------------------------------------------
