@@ -483,6 +483,7 @@ menu_services() {
     echo " Nginx    : $(svc status nginx)"
     echo " Dropbear : $(svc status dropbear)"
     echo " Bot      : $(svc status bot)"
+    echo " Cloudflare Tunnel : $(cf_tunnel_status)"
     echo
     echo -e "  ${WHITE}[1]${NC} Restart semua"
     echo -e "  ${WHITE}[2]${NC} Restart Xray"
