@@ -57,7 +57,8 @@ set_commands() {
     json="$(bot_commands_json)"
     for i in 1 2 3; do
         out="$(curl -sS --max-time 10 "$API/setMyCommands" \
-            --data-urlencode "commands=$json" 2>&1)"
+            -H 'Content-Type: application/json' \
+            --data "$json" 2>&1)"
         case "$out" in
             *'"ok":true'*) echo "Command menu terdaftar."; return 0 ;;
         esac

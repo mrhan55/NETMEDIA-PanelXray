@@ -186,6 +186,7 @@ echo
 echo "=== 8. Bot Telegram: menu tombol, callback, wizard ==="
 . "$BASE/lib/bot-menu.sh"
 json_ok() { have_cmd python3 || return 1; printf '%s' "$1" | python3 -c 'import json,sys; json.load(sys.stdin)' >/dev/null 2>&1; }
+json_ok "$(bot_commands_json)" && ok "cmd-menu: JSON daftar command valid" || bad "cmd-menu: JSON daftar command valid"
 [[ "$(bot_reply_to_cb "👤 User")" == "u" ]] && ok "Reply Keyboard 'User' -> callback u" || bad "Reply Keyboard 'User' -> callback u"
 bot_cb "main"
 printf '%s' "$CB_TEXT" | grep -q 'NETMEDIA' && ok "menu utama: teks tampil" || bad "menu utama: teks tampil"
