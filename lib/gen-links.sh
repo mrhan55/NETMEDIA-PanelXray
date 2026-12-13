@@ -249,7 +249,7 @@ emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
         done < <(route_table)
         n=$((n+1))
         pname="$(echo "$proto" | tr '[:lower:]' '[:upper:]')"
-        printf ' %s.) %-7s WS: %s\t| HU: %s\t| gRPC: %s\n' \
+        printf ' %s.) %s WS: %s\t| HU: %s\t| gRPC: %s\n' \
             "$(printf "\\$(printf '%03o' $((96+n)))")" "$pname" "${ws:--}" "${hu:--}" "${gr:--}"
     done
     echo "================================="
