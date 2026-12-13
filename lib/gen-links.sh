@@ -25,10 +25,12 @@ MODE="full"
 BUG_ID=""
 BUG_EXPLICIT=0
 WITH_SPEC=0
+DETAIL=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --raw)  MODE="raw" ;;
         --json) MODE="json" ;;
+        --detail) DETAIL=1 ;;
         --spec) WITH_SPEC=1 ;;
         --spec-brief) WITH_SPEC=2 ;;
         --bug)  BUG_ID="${2:-}"; BUG_EXPLICIT=1; shift ;;
@@ -287,6 +289,8 @@ emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
         done < <(route_table)
     done
     echo "================================="
+    ssh_block
+    echo "================================="
     case "$TLS_MODE" in
         1) echo "Catatan: non-TLS tidak aktif di server ini (TLS_MODE=1)." ;;
         2) echo "Catatan: TLS tidak aktif di server ini (TLS_MODE=2), jadi hanya mode non-TLS yang muncul." ;;
@@ -335,6 +339,15 @@ route_label() {  # route_label PROTO NET SEC -> label rute
 }
 
 # ---------- Iterasi ----------
+ssh_block() {  # blok SSH (dipakai mode penuh dan --spec-brief)
+    echo "----- [SSH] -----"
+    echo " Host       : $DOMAIN"
+    echo " Port WS    : $PORT_TLS (lewat WS path $SSH_WS_PATH)"
+    echo " Port nonTLS: $PORT_NONTLS (langsung, tanpa WS)"
+    echo " User       : $U"
+    echo " Password   : $PASS"
+}
+
 emit_sec() {  # emit_sec tls|none [show_head]
     local sec="$1" show_head="${2:-1}"
     sec_allowed "$sec" || return 0
@@ -349,7 +362,7 @@ emit_sec() {  # emit_sec tls|none [show_head]
         (( any == 0 )) && { (( show_head == 1 )) && { echo "$hdr"; echo; }; }
         local ln; ln="$(build_one "$proto" "$tr" "$path" "$iport" "$sec")"
         if (( show_head == 1 )); then
-            echo "[${label}$( [[ "$sec" == none ]] && echo ' / non-TLS' )]"
+            echo "----- [${label}$( [[ "$sec" == none ]] && echo ' / non-TLS' )] -----"
             echo "$ln"; echo
         else
             echo "$ln"
@@ -397,6 +410,7 @@ case "$MODE" in
         else
             emit_sec tls 0
             emit_sec none 0
+            if (( DETAIL )); then echo; ssh_block; fi
         fi
         ;;
     json)
@@ -425,10 +439,7 @@ case "$MODE" in
             echo
         fi
         echo "### SSH ###"
-        echo " Host      : $DOMAIN"
-        echo " Port      : $PORT_TLS (lewat WS path $SSH_WS_PATH)  /  $PORT_NONTLS (non-TLS)"
-        echo " User      : $U"
-        echo " Password  : $PASS"
+        ssh_block
         echo
         ;;
 esac

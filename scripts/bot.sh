@@ -247,6 +247,13 @@ while true; do
             bot_cb "$data"
             if [[ -n "$CB_FILE" && -f "$CB_FILE" ]]; then
                 send_file "$chat" "$CB_FILE" "$CB_TEXT"
+            elif (( ${#CB_TEXT} > 4000 )); then
+                # teks kepanjangan untuk editMessageText/sendMessage: kirim sebagai file .txt
+                local f; f="$(mktemp)"
+                printf '%s\n' "$CB_TEXT" | sed -e 's/<[^>]*>//g' > "$f"
+                send_file "$chat" "$f" "Config (teks kepanjangan, dikirim sebagai file)"
+                rm -f "$f"
+                send "$chat" "Pilih lagi:" "$CB_KB"
             elif ! edit_menu "$chat" "$mid" "$CB_TEXT" "$CB_KB"; then
                 send "$chat" "$CB_TEXT" "$CB_KB"
             fi

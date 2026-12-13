@@ -202,7 +202,8 @@ bot_cb() {  # bot_cb CALLBACK_DATA -> isi CB_TEXT/CB_KB/CB_FILE
                 local line ex pt
                 line="$(user_get "$u")"
                 IFS='|' read -r _ _ _ ex pt <<< "$line"
-                CB_TEXT="<b>$(html_escape "$u")</b>$(printf '\n')Expiry: $(fmt_exp "$ex")$(printf '\n')Protokol: $(html_escape "$pt")"
+                local det; det="$(bash "$CODE_DIR/lib/gen-links.sh" "$u" --bug "" --detail --raw 2>/dev/null)"
+                CB_TEXT="<b>$(html_escape "$u")</b>$(printf '\n')Expiry: $(fmt_exp "$ex")$(printf '\n')Protokol: $(html_escape "$pt")$(printf '\n')<pre>$(html_escape "${det:--}")</pre>"
                 kb_new
                 kb_row "$(kb_btn "🔗 Generate config" "gb:$u")"
                 kb_row "$(kb_btn "🗑 Hapus user" "dx:$u")"

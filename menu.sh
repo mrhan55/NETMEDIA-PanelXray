@@ -203,7 +203,7 @@ menu_info() {
     if [[ "${yn,,}" == "y" ]]; then
         mkdir -p "$PANEL_DIR/exports"
         out="$PANEL_DIR/exports/${uname}-$(date +%Y%m%d-%H%M%S).txt"
-        bash "$CODE_DIR/lib/gen-links.sh" "$uname" "${args[@]+"${args[@]}"}" > "$out" 2>/dev/null || true
+        bash "$CODE_DIR/lib/gen-links.sh" "$uname" "${args[@]+"${args[@]}"}" --detail > "$out" 2>/dev/null || true
         msg_ok "Disimpan: $out"
     fi
     pause
