@@ -9,6 +9,7 @@ Dilengkapi SSH over WebSocket, menu TUI, bot Telegram, backup otomatis, dan inst
 
 - [Instalasi](#instalasi)
   - [Instalasi cepat](#instalasi-cepat)
+  - [Instalasi via clone](#Instalasi-via-clone)
   - [Yang ditanyakan saat instalasi](#yang-ditanyakan-saat-instalasi)
   - [Update (aman, data lama tidak berubah)](#update-aman-data-lama-tidak-berubah)
   - [Bootstrap otomatis](#bootstrap-otomatis)
@@ -39,10 +40,10 @@ Dilengkapi SSH over WebSocket, menu TUI, bot Telegram, backup otomatis, dan inst
 sudo -i
 bash <(curl -sL https://raw.githubusercontent.com/mrhan55/NETMEDIA-PanelXray/refs/heads/main/install.sh)
 ```
-
-Atau dari repo yang sudah di-clone:
+### Instalasi via clone
 
 ```bash
+git clone https://github.com/mrhan55/NETMEDIA-PanelXray && cd NETMEDIA-PanelXray
 sudo bash install.sh
 ```
 
