@@ -299,6 +299,11 @@ bot_wizard_add() {  # bot_wizard_add "USER PASS DAY" -> CB_TEXT/CB_KB
         return 0
     fi
     name="$1"; pass="$2"; days="$3"
+    if [[ ! "$name" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || [[ ! "$days" =~ ^[0-9]+$ ]] || [[ -z "$pass" ]]; then
+        CB_TEXT="Format salah. Kirim: <code>USER PASS DAY</code>"$'\n'"USER huruf kecil/angka, DAY angka. Contoh: <code>budi rahasia 30</code>"
+        kb_new; kb_row "$(kb_btn "❌ Batal" "u")"; CB_KB="$(kb_out)"
+        return 0
+    fi
     if user_exists "$name"; then
         CB_TEXT="User $(html_escape "$name") sudah ada. Pakai nama lain."
         kb_new; kb_row "$(kb_btn "❌ Batal" "u")"; CB_KB="$(kb_out)"

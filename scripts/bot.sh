@@ -120,9 +120,20 @@ handle_cmd() {  # handle_cmd "user_line"  -> RESP terisi
     case "$cmd" in
         /start) resp="NETMEDIA-PanelXray siap. Ketik /help" ;;
         /help)
-            resp="/add USER PASS DAY | /del USER | /list | /info USER
-/renew USER DAY | /passwd USER PASS | /bughost HOST
-/status | /restart | /backup | /traffic"
+            resp="<b>Perintah tersedia:</b>
+/add USER PASS DAY   - tambah akun
+/del USER            - hapus akun
+/list                - daftar user aktif
+/info USER           - info + link akun
+/renew USER DAY      - perpanjang expiry
+/passwd USER PASS    - ganti password
+/bughost HOST        - set bug host
+/bug                 - kelola bug &amp; SNI
+/status              - status layanan
+/restart             - restart Xray
+/backup              - backup database
+/traffic             - trafik per user
+/help                - bantuan ini"
             ;;
         /list)
             resp="User aktif ($(users_count_active)):
@@ -188,6 +199,24 @@ handle_cmd() {  # handle_cmd "user_line"  -> RESP terisi
                 fi
             fi
             ;;
+        /bug)
+            bugs_init
+            if [[ -z "$args" ]]; then
+                resp="<b>Bug &amp; SNI</b> (aktif: #$(bug_active))"$'\n'
+                resp+="<pre>$(bug_table 2>/dev/null | sed -e 's/&/\\&amp;/g' -e 's/</\\&lt;/g' -e 's/>/\\&gt;/g')</pre>"$'\n'
+                resp+="Set aktif: /bug ID   |   0 = polos"
+            elif [[ "$args" == "0" ]]; then
+                bug_set_active ""
+                reload_xray >/dev/null 2>&1 || true
+                resp="Bug dinonaktifkan (config polos)."
+            elif [[ -n "$(bug_get "$args" 2>/dev/null)" ]]; then
+                bug_set_active "$args"
+                reload_xray >/dev/null 2>&1 || true
+                resp="Bug aktif: #$args"
+            else
+                resp="Bug #$args tidak ada. /bug untuk daftar."
+            fi
+            ;;
         /bughost)
             set_env BUG_HOST "$args"
             reload_xray >/dev/null 2>&1 || true
@@ -200,9 +229,12 @@ Dropbear: $(svc status dropbear 2>/dev/null)
 User aktif: $(users_count_active)"
             ;;
         /restart)
-            resp="Restart Xray..."
             svc restart xray >/dev/null 2>&1
-            resp="Xray di-restart: $(svc status xray 2>/dev/null)"
+            if svc status xray >/dev/null 2>&1; then
+                resp="Xray di-restart: $(svc status xray 2>/dev/null)"
+            else
+                resp="Gagal restart Xray, cek log. (manual: svc restart xray)"
+            fi
             ;;
         /traffic)
             resp=""
@@ -249,7 +281,7 @@ while true; do
                 send_file "$chat" "$CB_FILE" "$CB_TEXT"
             elif (( ${#CB_TEXT} > 4000 )); then
                 # teks kepanjangan untuk editMessageText/sendMessage: kirim sebagai file .txt
-                local f; f="$(mktemp)"
+                f="$(mktemp)"
                 printf '%s\n' "$CB_TEXT" | sed -e 's/<[^>]*>//g' > "$f"
                 send_file "$chat" "$f" "Config (teks kepanjangan, dikirim sebagai file)"
                 rm -f "$f"
@@ -270,7 +302,10 @@ while true; do
             continue
         fi
         if [[ "$text" != /* ]] && bstate_get | grep -q '^add|'; then
-            if bot_wizard_add "$text"; then
+            # pesan tombol/reply keyboard TIDAK boleh tertelan wizard
+            if [[ -n "$(bot_reply_to_cb "$text")" ]]; then
+                bstate_clear
+            elif bot_wizard_add "$text"; then
                 send "$chat" "$CB_TEXT" "$CB_KB"
                 continue
             fi
