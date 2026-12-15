@@ -489,6 +489,12 @@ menu_services() {
         echo " SlowDNS dnstt  : $(slowdns_svc_action status dnstt 2>/dev/null)"
         echo " SlowDNS ePro   : $(slowdns_svc_action status slowdns 2>/dev/null)"
     fi
+    if declare -F udpgw_enabled >/dev/null && udpgw_enabled; then
+        echo " BadVPN udpgw   : $(tunnel_svc_action status udpgw 2>/dev/null)  (UDP custom: $(udpgw_ports))"
+    fi
+    if declare -F squid_enabled >/dev/null && squid_enabled; then
+        echo " Squid proxy    : $(tunnel_svc_action status squid 2>/dev/null)  (port: $(squid_ports))"
+    fi
     echo
     echo -e "  ${WHITE}[1]${NC} Restart semua"
     echo -e "  ${WHITE}[2]${NC} Restart Xray"
@@ -506,13 +512,19 @@ menu_services() {
     local choice s
     read -rp "  Pilih: " choice
     case "$choice" in
-        1) for s in xray nginx dropbear bot; do echo "$s: $(svc restart "$s" 2>&1)"; done ;;
+        1) for s in xray nginx dropbear bot; do echo "$s: $(svc restart "$s" 2>&1)"; done
+           if declare -F udpgw_enabled >/dev/null && udpgw_enabled; then echo "udpgw: $(tunnel_svc_action restart udpgw 2>&1)"; fi
+           if declare -F squid_enabled >/dev/null && squid_enabled; then echo "squid: $(tunnel_svc_action restart squid 2>&1)"; fi ;;
         2) echo "xray: $(svc restart xray 2>&1)" ;;
         3) echo "nginx: $(svc restart nginx 2>&1)" ;;
         4) echo "dropbear: $(svc restart dropbear 2>&1)" ;;
         5) echo "bot: $(svc restart bot 2>&1)" ;;
-        6) for s in xray nginx dropbear bot; do echo "$s: $(svc stop "$s" 2>&1)"; done ;;
-        7) for s in nginx dropbear xray bot; do echo "$s: $(svc start "$s" 2>&1)"; done ;;
+        6) for s in xray nginx dropbear bot; do echo "$s: $(svc stop "$s" 2>&1)"; done
+           if declare -F udpgw_enabled >/dev/null && udpgw_enabled; then echo "udpgw: $(tunnel_svc_action stop udpgw 2>&1)"; fi
+           if declare -F squid_enabled >/dev/null && squid_enabled; then echo "squid: $(tunnel_svc_action stop squid 2>&1)"; fi ;;
+        7) for s in nginx dropbear xray bot; do echo "$s: $(svc start "$s" 2>&1)"; done
+           if declare -F udpgw_enabled >/dev/null && udpgw_enabled; then echo "udpgw: $(tunnel_svc_action start udpgw 2>&1)"; fi
+           if declare -F squid_enabled >/dev/null && squid_enabled; then echo "squid: $(tunnel_svc_action start squid 2>&1)"; fi ;;
         8) if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then
                echo "dnstt  : $(slowdns_svc_action restart dnstt 2>&1)"
                echo "ePro   : $(slowdns_svc_action restart slowdns 2>&1)"
