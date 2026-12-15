@@ -496,7 +496,7 @@ backup_prune() {  # backup_prune [hari]
 
 # ---------- Reload konfigurasi ----------
 reload_xray() {  # regenerate config + restart, dengan validasi
-    local out; out="$(mktemp "${TMPDIR:-/tmp}/xray.XXXXXX")"
+    local out; out="$(mktemp "${TMPDIR:-/tmp}/xray.XXXXXX.json")"
     if ! bash "$CODE_DIR/lib/gen-xray.sh" > "$out" 2>/dev/null; then
         msg_err "generate config gagal"; rm -f "$out"; return 1
     fi
