@@ -173,6 +173,7 @@ net_desc() {  # net_desc NET -> keterangan singkat
     case "$1" in
         ws)          echo "WebSocket" ;;
         httpupgrade) echo "HTTPUpgrade" ;;
+        xhttp)       echo "XHTTP" ;;
         grpc)        echo "gRPC" ;;
         *)           echo "$1" ;;
     esac
@@ -336,6 +337,7 @@ route_label() {  # route_label PROTO NET SEC -> label rute
     case "$tr" in
         ws)          tag="WS" ;;
         httpupgrade) tag="HTTPUpgrade" ;;
+        xhttp)       tag="XHTTP" ;;
         grpc)        tag="gRPC" ;;
         *)           tag="$tr" ;;
     esac

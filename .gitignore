@@ -10,3 +10,4 @@ env
 # editor
 *.swp
 .DS_Store
+scratch/

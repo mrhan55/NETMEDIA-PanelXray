@@ -51,6 +51,13 @@ inbound_stream() {  # inbound_stream TRANSPORT PATH
             printf '        "httpupgradeSettings": {"path": "%s", "host": ""}\n' "$(json_esc "$path")"
             printf '      },\n'
             ;;
+        xhttp)
+            printf '      "streamSettings": {\n'
+            printf '        "network": "xhttp",\n'
+            printf '        "security": "none",\n'
+            printf '        "xhttpSettings": {"path": "%s", "host": "", "mode": "auto"}\n' "$(json_esc "$path")"
+            printf '      },\n'
+            ;;
         grpc)
             printf '      "streamSettings": {\n'
             printf '        "network": "grpc",\n'

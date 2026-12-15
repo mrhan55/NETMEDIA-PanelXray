@@ -109,9 +109,9 @@ bug_placement() {
 # Network type yang valid untuk tipe bug
 bug_default_nets() {
     case "$1" in
-        sni) echo "ws,httpupgrade,grpc" ;;
-        ws)  echo "ws,httpupgrade" ;;
-        wc)  echo "ws,httpupgrade" ;;
+        sni) echo "ws,httpupgrade,xhttp,grpc" ;;
+        ws)  echo "ws,httpupgrade,xhttp" ;;
+        wc)  echo "ws,httpupgrade,xhttp" ;;
         *)   echo "ws" ;;
     esac
 }

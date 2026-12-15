@@ -252,6 +252,9 @@ vless|httpupgrade|/vlessup|10004|VLESS-HTTPUpgrade
 vless|grpc|vless-grpc|10005|VLESS-gRPC
 vmess|grpc|vmess-grpc|10006|VMESS-gRPC
 trojan|grpc|trojan-grpc|10007|TROJAN-gRPC
+vless|xhttp|/vless-xh|10008|VLESS-XHTTP
+vmess|xhttp|/vmess-xh|10009|VMESS-XHTTP
+trojan|xhttp|/trojan-xh|10010|TROJAN-XHTTP
 EOF
 }
 

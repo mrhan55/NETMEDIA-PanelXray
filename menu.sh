@@ -24,7 +24,7 @@ show_header() {
 ${CYAN}
 =============================================================
    NETMEDIA-PanelXray  |  Menu Panel
-   VLESS | VMESS | TROJAN x WS | gRPC | HTTPUpgrade
+   VLESS | VMESS | TROJAN x WS | gRPC | HTTPUpgrade | XHTTP
 =============================================================${NC}
 EOF
     local active; active=$(users_count_active)
