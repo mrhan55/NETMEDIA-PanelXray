@@ -20,6 +20,7 @@ Dilengkapi SSH over WebSocket, menu TUI, bot Telegram, backup otomatis, dan inst
   - [Keepalive / watchdog otomatis](#keepalive--watchdog-otomatis)
   - [Bot Telegram](#bot-telegram)
   - [Backup & expiry](#backup--expiry)
+  - [SlowDNS / DNS tunnel](#slowdns--dns-tunnel)
 - [Cara Menggunakan](#cara-menggunakan)
   - [Menu utama](#menu-utama)
   - [Generate link akun](#generate-link-akun)
@@ -68,7 +69,8 @@ apt-get install -y curl wget unzip openssl cron ca-certificates nginx dropbear q
 7. Bug host inject (opsional)
 8. Path-path kustom (bisa default)
 9. Port-port
-10. User admin pertama (username, password SSH, expiry)
+10. **SlowDNS / DNS tunnel (opsional)**: pasang? NS utama, NS HC, port UDP, upstream
+11. User admin pertama (username, password SSH, expiry)
 
 Setelah selesai, jalankan `netmedia` untuk membuka menu, atau periksa status dengan `svc status xray`.
 
@@ -146,6 +148,39 @@ Paksa mode tertentu: `NETMEDIA_KEEPALIVE_MODE=systemd|sandbox`.
 - Reply Keyboard, Command Menu, dan Inline Keyboard (detail di [Bot Telegram](#bot-telegram-1)).
 - Manajemen user, generate akun, status layanan, trafik, backup, dan restart layanan dari chat.
 - Kalau teks menu lebih dari 4000 karakter, dikirim sebagai file `.txt` (aman dari batas 4096 Telegram).
+
+### SlowDNS / DNS tunnel
+
+Modul opsional (`lib/slowdns.sh`) yang membuat akun panel bisa dipakai di aplikasi tunnel berbasis DNS (HTTP Custom, Tomato Tunnel, 1FTunnel, dnstt-client). Satu VPS melayani dua NS:
+
+| Layanan | Port | NS | Klien |
+|---|---|---|---|
+| `dnstt-server` | UDP 53 (`PORT_DNSTT`) | `ns.<domain>` | Tomato Tunnel (`dns_type TXT`), dnstt-client |
+| `slowdns` ePro | UDP 5300 (`PORT_SLOWDNS`) | `ns-hc.<domain>` | HTTP Custom (Method SlowDNS, Type FT) |
+
+Keduanya murni forwarder TCP: upstream bisa diarahkan ke **SSH (22), VLESS, VMess, atau Trojan** (port inbound Xray). Ganti target kapan saja:
+
+```bash
+sed -i 's/^SLOWDNS_UP=.*/SLOWDNS_UP=127.0.0.1:10001/' /etc/netmedia-panel/env   # VLESS
+sed -i 's/^SLOWDNS_UP2=.*/SLOWDNS_UP2=127.0.0.1:10002/' /etc/netmedia-panel/env  # VMess (NS HC)
+systemctl restart netmedia-dnstt netmedia-slowdns
+```
+
+Yang disiapkan installer otomatis:
+
+1. Binary `dnstt-server` + `slowdns` dari release `risqinf/autoscript`, **diverifikasi checksum `.sha256`** sebelum dipakai.
+2. Keypair di `/etc/slowdns/` (`dnstt-server.key/.pub`, `slowdns-server.key/.pub`); public key disimpan di `env` (`SLOWDNS_DNS_PUB`, `SLOWDNS_HC_PUB`).
+3. Unit systemd `netmedia-dnstt` + `netmedia-slowdns` (sandbox: pidfile lewat keepalive).
+4. Kartu koneksi (`slowdns_info`) untuk menu/bot: NS, port, pubkey, tipe record, upstream.
+
+DNS publik yang wajib ada di Cloudflare (DNS-only, jangan proxied):
+
+```
+A   ns      -> IP VPS          NS  ns     -> ns.<domain>
+A   ns-hc   -> IP VPS          NS  ns-hc  -> ns-hc.<domain>
+```
+
+Syarat host: UDP 53 + 5300 terbuka di security group VPS, `systemd-resolved` tidak memegang port 53 (`DNSStubListener=no`), dan `PasswordAuthentication yes` untuk akun tunnel berbasis password.
 
 ### Backup & expiry
 
