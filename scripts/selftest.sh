@@ -119,7 +119,7 @@ B="$(do_backup "$T/backups" --encrypt 2>&1)" || true
 [[ -f "$B" && "$B" == *.enc ]] && ok "backup terenkripsi dibuat" || bad "backup terenkripsi dibuat" "$B"
 DEC="$T/decrypted.tar.gz"
 openssl enc -d -aes-256-cbc -salt -pbkdf2 -pass "pass:$BACKUP_PASS" -in "$B" -out "$DEC" 2>/dev/null && ok "dekripsi backup" || bad "dekripsi backup"
-tar -tzf "$DEC" 2>/dev/null | grep -q 'users.db' && ok "isi backup memuat users.db" || bad "isi backup memuat users.db"
+tar -tzf "$DEC" 2>/dev/null | grep -q 'users.db' && ok "isi backup memuat users.db" || bad "isi backup memuat users.db" "PANEL_DIR=$PANEL_DIR USER_DB=$USER_DB isi: $(tar -tzf "$DEC" 2>&1 | tr '\n' ' ' | cut -c1-300)"
 
 echo
 echo "=== 7. Registry bug: tipe menentukan field + network, bukan port ==="
