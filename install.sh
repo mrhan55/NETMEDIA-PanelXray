@@ -48,6 +48,7 @@ export DEBIAN_FRONTEND=noninteractive
 
 . "$SCRIPT_DIR/lib/common.sh"
 . "$SCRIPT_DIR/lib/license.sh"
+. "$SCRIPT_DIR/lib/slowdns.sh"
 
 UPDATE_MODE="no"
 UPDATE_RECONFIG="no"
@@ -251,6 +252,26 @@ else
     ask PORT_DB "Port Dropbear internal localhost" "${OLD_PDB:-143}"
     PORT_DB="${PORT_DB:-143}"
 
+    # SlowDNS / DNS tunnel (opsional): 2 NS, dnstt-server UDP 53 + ePro UDP 5300
+    echo
+    echo -e "${WHITE}--- SlowDNS / DNS tunnel (opsional) ---${NC}"
+    ask SLOWDNS "Pasang SlowDNS (dnstt + ePro)? (y/n, default n)" "${OLD_SLOWDNS:-n}"
+    SLOWDNS="$(echo "${SLOWDNS:-n}" | tr '[:upper:]' '[:lower:]')"
+    if [[ "$SLOWDNS" == "y" ]]; then
+        ask SLOWDNS_NS "Subdomain NS utama (mis. ns)" "${OLD_SLOWDNS_NS:-ns}"
+        SLOWDNS_NS="${SLOWDNS_NS:-ns}"
+        ask SLOWDNS_NS2 "Subdomain NS HC (untuk HTTP Custom, mis. ns-hc)" "${OLD_SLOWDNS_NS2:-ns-hc}"
+        SLOWDNS_NS2="${SLOWDNS_NS2:-ns-hc}"
+        ask PORT_DNSTT "Port UDP dnstt-server (NS utama)" "${OLD_PDNSTT:-53}"
+        PORT_DNSTT="${PORT_DNSTT:-53}"
+        ask PORT_SLOWDNS "Port UDP slowdns ePro (NS HC)" "${OLD_PSLOWDNS:-5300}"
+        PORT_SLOWDNS="${PORT_SLOWDNS:-5300}"
+        ask SLOWDNS_UPSTREAM "Upstream target dnstt (biasanya 127.0.0.1:22 untuk SSH, atau port Xray)" "${OLD_SLOWDNS_UP:-127.0.0.1:22}"
+        SLOWDNS_UPSTREAM="${SLOWDNS_UPSTREAM:-127.0.0.1:22}"
+    else
+        SLOWDNS_NS=""; SLOWDNS_NS2=""; PORT_DNSTT=""; PORT_SLOWDNS=""; SLOWDNS_UPSTREAM=""
+    fi
+
     AUTOGEN_PASS="no"
     if [[ "$UPDATE_MODE" == "yes" ]]; then
         ADMIN_USER="$(get_env ADMIN_USER)"
@@ -277,6 +298,12 @@ echo "  Domain     : $IN_DOMAIN"
 echo "  TLS mode   : $TLS_MODE (1=TLS 2=nonTLS 3=keduanya)"
 echo "  Bug host   : ${BUG_HOST:-tidak ada}"
 echo "  Port       : TLS=$PORT_TLS nonTLS=$PORT_NONTLS dropbear-int=127.0.0.1:$PORT_DB"
+if [[ "${SLOWDNS:-n}" == "y" ]]; then
+    echo "  SlowDNS    : YA  NS=${SLOWDNS_NS:-ns}.$IN_DOMAIN (UDP $PORT_DNSTT) + NS-HC=${SLOWDNS_NS2:-ns-hc}.$IN_DOMAIN (UDP $PORT_SLOWDNS)"
+    echo "               upstream=$SLOWDNS_UPSTREAM"
+else
+    echo "  SlowDNS    : tidak (bisa dipasang nanti: bash install.sh --update --reconfigure)"
+fi
 if [[ "$UPDATE_MODE" == "yes" ]]; then
     echo "  Admin      : ${ADMIN_USER:-?} (dipertahankan)"
 else
@@ -309,6 +336,15 @@ set_env PATH_TROJAN "$PATH_TROJAN"
 set_env PORT_TLS "$PORT_TLS"
 set_env PORT_NONTLS "$PORT_NONTLS"
 set_env PORT_DB "$PORT_DB"
+set_env SLOWDNS "${SLOWDNS:-n}"
+[[ "${SLOWDNS:-n}" == "y" ]] && {
+    set_env SLOWDNS_NS "$SLOWDNS_NS"
+    set_env SLOWDNS_NS2 "$SLOWDNS_NS2"
+    set_env PORT_DNSTT "$PORT_DNSTT"
+    set_env PORT_SLOWDNS "$PORT_SLOWDNS"
+    set_env SLOWDNS_UP "$SLOWDNS_UPSTREAM"
+    set_env SLOWDNS_UP2 "${SLOWDNS_UPSTREAM}"
+}
 if [[ "$UPDATE_MODE" == "yes" ]]; then
     # Jangan ubah IP yang tersimpan saat update (bisa berubah karena NAT/DNS sementara)
     _OLD_PUB="$(get_env PUBIP)"
@@ -621,10 +657,18 @@ EOF
     systemctl enable --now netmedia-xray >/dev/null 2>&1 || true
     have_cmd dropbear && systemctl enable --now netmedia-dropbear >/dev/null 2>&1 || true
     [[ -n "$BOT_TOKEN" ]] && systemctl enable --now netmedia-bot >/dev/null 2>&1 || true
+
+    # SlowDNS setup (opsional)
+    if slowdns_enabled; then
+        slowdns_setup
+    fi
 else
     svc start xray || true
     have_cmd dropbear && svc start dropbear || true
     [[ -n "$BOT_TOKEN" ]] && svc start bot || true
+    if slowdns_enabled; then
+        slowdns_setup || msg_warn "SlowDNS gagal dipasang."
+    fi
 fi
 
 if [[ "$UPDATE_MODE" == "yes" ]]; then
