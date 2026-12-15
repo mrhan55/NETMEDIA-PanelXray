@@ -157,8 +157,8 @@ build_one() {  # build_one PROTO NET ROUTE_PATH IPORT SEC
 # ---------- Spek manual per-mode (untuk bikin config sendiri) ----------
 # Diturunkan dari route_table + params_for, jadi path/serviceName selalu sama
 # dengan yang dipakai Xray di server.
-port_alt_tls()  { echo "443, 8443, 8880"; }
-port_alt_ntls() { echo "80, 2082, 2083, 3128"; }
+port_alt_tls()  { echo "$(get_env PORT_ALT_TLS '8443 8880' | tr ' ' ',')"; }
+port_alt_ntls() { echo "$(get_env PORT_ALT_NTLS '2082 2083 3128' | tr ' ' ',')"; }
 
 port_alt_without() {  # port_alt_without LIST PORT -> LIST tanpa PORT
     local list="$1" skip="$2" out="" p
@@ -203,9 +203,9 @@ spec_block() {  # spec_block PROTO NET ROUTE_PATH SEC
     printf ' Address     : %s\n' "$addr"
     printf ' Port        : %s  (TLS: %s)\n' "$port" "$tlsval"
     if [[ "$sec" == "tls" ]]; then
-        printf ' Alternatif  : %s  (harus dibuka/di-proxy dulu di server)\n' "$(port_alt_without "$(port_alt_tls)" "$port")"
+        printf ' Alternatif  : %s  (sudah dibuka di server)\n' "$(port_alt_without "$(port_alt_tls)" "$port")"
     else
-        printf ' Alternatif  : %s  (harus dibuka/di-proxy dulu di server)\n' "$(port_alt_without "$(port_alt_ntls)" "$port")"
+        printf ' Alternatif  : %s  (sudah dibuka di server)\n' "$(port_alt_without "$(port_alt_ntls)" "$port")"
     fi
     printf ' TLS         : %s\n' "$tlsval"
     if [[ "$sec" != "none" ]]; then

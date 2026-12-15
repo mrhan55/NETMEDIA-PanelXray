@@ -565,7 +565,7 @@ stats_reset() {  # stats_reset [pattern]
 }
 
 reload_nginx() {
-    local conf="$NB/etc/nginx/sites-available/netmedia"
+    local conf="$NB/etc/nginx/sites-available/netmedia.conf"
     bash "$CODE_DIR/lib/gen-nginx.sh" > "$conf.tmp" 2>/dev/null || { msg_err "generate nginx gagal"; return 1; }
     if "$(nginx_bin)" -t -c "$NB/etc/nginx/nginx.conf" >/dev/null 2>&1; then
         mv "$conf.tmp" "$conf"

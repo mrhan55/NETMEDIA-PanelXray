@@ -15,6 +15,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DOMAIN="$(get_env DOMAIN xray.local)"
 PORT_TLS="$(get_env PORT_TLS 443)"
 PORT_NONTLS="$(get_env PORT_NONTLS 80)"
+# Port alternatif (dipisah spasi). Kosongkan untuk mematikan.
+PORT_ALT_TLS="$(get_env PORT_ALT_TLS "8443 8880")"
+PORT_ALT_NTLS="$(get_env PORT_ALT_NTLS "2082 2083 3128")"
 PORT_DB="$(get_env PORT_DB 143)"
 SSH_WS_PATH="$(get_env SSH_WS_PATH /ssh)"
 TLS_MODE="$(get_env TLS_MODE 3)"
@@ -98,7 +101,7 @@ emit_locations() {
 }
 
 emit_server() {  # emit_server tls|nontls
-    local kind="$1"
+    local kind="$1" p
     if [[ "$kind" == "tls" ]]; then
         local h2; h2="$(http2_directive)"
         printf 'server {\n'
@@ -108,6 +111,14 @@ emit_server() {  # emit_server tls|nontls
         else
             printf '    listen %s ssl http2 default_server;\n' "$PORT_TLS"
         fi
+        for p in $PORT_ALT_TLS; do
+            [[ "$p" == "$PORT_TLS" ]] && continue
+            if [[ "$h2" == "http2-on" ]]; then
+                printf '    listen %s ssl;\n' "$p"
+            else
+                printf '    listen %s ssl http2;\n' "$p"
+            fi
+        done
         printf '    server_name %s *.%s;\n' "$DOMAIN" "$DOMAIN"
         printf '\n'
         printf '    ssl_certificate     %s;\n' "$CERT_FILE"
@@ -121,6 +132,10 @@ emit_server() {  # emit_server tls|nontls
     else
         printf 'server {\n'
         printf '    listen %s default_server;\n' "$PORT_NONTLS"
+        for p in $PORT_ALT_NTLS; do
+            [[ "$p" == "$PORT_NONTLS" ]] && continue
+            printf '    listen %s;\n' "$p"
+        done
         printf '    server_name %s *.%s;\n' "$DOMAIN" "$DOMAIN"
     fi
     printf '    server_tokens off;\n'
