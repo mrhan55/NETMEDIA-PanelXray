@@ -7,6 +7,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/common.sh"
 [[ -f "$SCRIPT_DIR/lib/license.sh" ]] && . "$SCRIPT_DIR/lib/license.sh"
+[[ -f "$SCRIPT_DIR/lib/slowdns.sh" ]] && . "$SCRIPT_DIR/lib/slowdns.sh"
 
 DOMAIN="$(get_env DOMAIN xray.local)"
 
@@ -484,6 +485,10 @@ menu_services() {
     echo " Dropbear : $(svc status dropbear)"
     echo " Bot      : $(svc status bot)"
     echo " Cloudflare Tunnel : $(cf_tunnel_status)"
+    if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then
+        echo " SlowDNS dnstt  : $(slowdns_svc_action status dnstt 2>/dev/null)"
+        echo " SlowDNS ePro   : $(slowdns_svc_action status slowdns 2>/dev/null)"
+    fi
     echo
     echo -e "  ${WHITE}[1]${NC} Restart semua"
     echo -e "  ${WHITE}[2]${NC} Restart Xray"
@@ -492,6 +497,11 @@ menu_services() {
     echo -e "  ${WHITE}[5]${NC} Restart Bot"
     echo -e "  ${WHITE}[6]${NC} Stop semua"
     echo -e "  ${WHITE}[7]${NC} Start semua"
+    if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then
+        echo -e "  ${WHITE}[8]${NC} Restart SlowDNS (dnstt + ePro)"
+        echo -e "  ${WHITE}[9]${NC} Info koneksi SlowDNS"
+        echo -e "  ${WHITE}[10]${NC} Ganti upstream SlowDNS"
+    fi
     echo -e "  ${WHITE}[0]${NC} Kembali"
     local choice s
     read -rp "  Pilih: " choice
@@ -503,6 +513,23 @@ menu_services() {
         5) echo "bot: $(svc restart bot 2>&1)" ;;
         6) for s in xray nginx dropbear bot; do echo "$s: $(svc stop "$s" 2>&1)"; done ;;
         7) for s in nginx dropbear xray bot; do echo "$s: $(svc start "$s" 2>&1)"; done ;;
+        8) if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then
+               echo "dnstt  : $(slowdns_svc_action restart dnstt 2>&1)"
+               echo "ePro   : $(slowdns_svc_action restart slowdns 2>&1)"
+           else msg_err "SlowDNS tidak aktif di env."; fi ;;
+        9) if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then slowdns_info; else msg_err "SlowDNS tidak aktif di env."; fi ;;
+        10) if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then
+                local tgt name
+                echo " Upstream saat ini:"
+                echo "   dnstt : $(get_env SLOWDNS_UP 127.0.0.1:22)"
+                echo "   ePro  : $(get_env SLOWDNS_UP2 "$(get_env SLOWDNS_UP 127.0.0.1:22)")"
+                read -rp "  Ganti [1] dnstt / [2] ePro / Enter batal: " tgt
+                case "$tgt" in
+                    1) read -rp "  Upstream dnstt baru (host:port): " name; slowdns_upstream_set dnstt "$name" ;;
+                    2) read -rp "  Upstream ePro baru (host:port): " name; slowdns_upstream_set slowdns "$name" ;;
+                    *) : ;;
+                esac
+           else msg_err "SlowDNS tidak aktif di env."; fi ;;
         0) return ;;
         *) menu_services; return ;;
     esac
