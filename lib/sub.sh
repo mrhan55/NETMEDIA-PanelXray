@@ -119,20 +119,22 @@ sub_render() {
     [[ -z "$line" ]] && return 1
     local uuid pass exp; IFS='|' read -r _ uuid pass exp _ <<< "$line"
 
-    local dom ptls pntls pdb pssh squid_ports badvpn_ports
+    local dom ptls pntls pdb pssh squid_ports badvpn_ports pdnstt pslow
     dom="$(get_env DOMAIN xray.local)"
     ptls="$(get_env PORT_TLS 443)"; pntls="$(get_env PORT_NONTLS 80)"
+    pdnstt="$(get_env PORT_DNSTT 53)"; pslow="$(get_env PORT_SLOWDNS 5300)"
     pdb="$(get_env PORT_DB 143)"; pssh="$(get_env SSH_WS_PATH /ssh)"
     squid_ports="$(get_env PORT_ALT_NTLS '2082 2083 3128' | tr ' ' ',' | sed 's/,/, /g')"
     badvpn_ports="$(get_env UDPGW_PORTS '7100 7200 7300' | tr ' ' ',' | sed 's/,/, /g')"
 
     local alt_tls; alt_tls="$(get_env PORT_ALT_TLS '8443 8880' | tr ' ' ',' | sed 's/,/, /g')"
-    local oport zport ns1 ns2 pubkey
+    local oport zport ns1 ns2 pub_hc pub_dnstt
     oport="$(ovpn_ports | tr ' ' ',' | sed 's/,/, /g')"
     zport="$(get_env ZIVPN_PORT 5667)"
     ns1="$(get_env SLOWDNS_NS ns).${dom}"
     ns2="$(get_env SLOWDNS_NS2 ns-hc).${dom}"
-    pubkey="$(sub_pubkey)"
+    pub_hc="$(sub_pubkey)"
+    pub_dnstt="$(sub_pubkey_from_key /etc/slowdns/dnstt-server.key)"
 
     local trojan_links vless_links vmess_links
     trojan_links="$(sub_proto_links "$u" trojan)"
@@ -195,9 +197,9 @@ ul.lst li:last-child{border-bottom:0}
   <div class="kv"><div class="k">UUID</div><div class="v" style="font-size:12px">${uuid}</div></div>
   <div class="kv"><div class="k">Kuota / Devices</div><div class="v">$(get_env DEVICE_LIMIT 'Tanpa batas')</div></div>
   <div class="kv"><div class="k">Traffic</div><div class="v">$(sub_traffic_html "$u")</div></div>
-  <div class="kv"><div class="k">NS Host</div><div class="v">${ns1}</div></div>
-  <div class="kv"><div class="k">NS Host HC</div><div class="v">${ns2}</div></div>
-  <div class="kv"><div class="k">Public Key</div><div class="v" style="font-size:11px">${pubkey}</div></div>
+  <div class="kv"><div class="k">NS Host (Tomato/dnstt)</div><div class="v">${ns1}<br><span class="muted">pubkey:</span> <span style="font-size:11px">${pub_dnstt}</span></div></div>
+  <div class="kv"><div class="k">NS Host HC (ePro)</div><div class="v">${ns2}<br><span class="muted">pubkey:</span> <span style="font-size:11px">${pub_hc}</span></div></div>
+  <div class="kv"><div class="k">Port SlowDNS</div><div class="v">UDP ${pdnstt} (ns) / UDP ${pslow} (ns-hc)</div></div>
 </div>
 
 <!-- CREDENTIALS -->
@@ -227,8 +229,8 @@ ul.lst li:last-child{border-bottom:0}
     <div class="pr"><span class="k">SSH WS SSL alternatif</span><span class="v">${alt_tls}</span></div>
     <div class="pr"><span class="k">SSH WS non-TLS alternatif</span><span class="v">${squid_ports}</span></div>
     <div class="pr"><span class="k">SSH Dropbear</span><span class="v">${pdb}</span></div>
-    <div class="pr"><span class="k">SlowDNS (dnstt)</span><span class="v">NS: <code>${ns1}</code> / PubKey: <code>${pubkey}</code></span></div>
-    <div class="pr"><span class="k">SlowDNS HC (Tomato/HC)</span><span class="v">NS: <code>${ns2}</code> / Port: 5300</span></div>
+    <div class="pr"><span class="k">SlowDNS (dnstt)</span><span class="v">NS: <code>${ns1}</code> / PubKey: <code>${pub_dnstt}</code></span></div>
+    <div class="pr"><span class="k">SlowDNS HC (Tomato/HC)</span><span class="v">NS: <code>${ns2}</code> / PubKey: <code>${pub_hc}</code> / Port: ${pslow}</span></div>
   </div>
   </div>
 
@@ -304,11 +306,14 @@ sub_pubkey_from_key() {  # sub_pubkey_from_key PRIVKEY -> hex pubkey (read-only)
     local kf="$1"
     [[ -s "$kf" ]] || { echo "-"; return 0; }
     have_cmd openssl || { echo "-"; return 0; }
-    local raw der out
+    local raw hex out
     raw="$(tr -d ' \n\r' < "$kf")"
     [[ "$raw" =~ ^[0-9a-fA-F]{64}$ ]] || { echo "-"; return 0; }
-    der="$(printf '302e020100300506032b656e04220420%s' "$raw" | xxd -r -p 2>/dev/null)"
-    [[ -n "$der" ]] || { echo "-"; return 0; }
-    out="$(printf '%s' "$der" | openssl pkey -inform DER -pubout -outform DER 2>/dev/null | tail -c 32 | xxd -p -c 64)"
-    echo "${out:--}"
+    # satu pipe penuh: jangan pernah simpan DER biner di variabel bash (null byte hilang)
+    hex="$(printf '302e020100300506032b656e04220420%s' "$raw" | xxd -r -p \
+        | openssl pkey -inform DER -pubout -outform DER 2>/dev/null \
+        | xxd -p -c 200 | tr -d '\n')"
+    out="${hex: -64}"
+    [[ "$out" =~ ^[0-9a-f]{64}$ ]] || { echo "-"; return 0; }
+    echo "$out"
 }
