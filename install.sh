@@ -51,6 +51,7 @@ export DEBIAN_FRONTEND=noninteractive
 . "$SCRIPT_DIR/lib/slowdns.sh"
 . "$SCRIPT_DIR/lib/tunnel.sh"
 . "$SCRIPT_DIR/lib/vpn.sh"
+. "$SCRIPT_DIR/lib/sub.sh"
 
 UPDATE_MODE="no"
 UPDATE_RECONFIG="no"
@@ -310,6 +311,10 @@ else
             ask ZIVPN_PORT "Port UDP ZIVPN" "${ZIVPN_PORT}"
             ZIVPN_PORT="${ZIVPN_PORT:-5667}"
         fi
+        # --- Halaman subscription (opsional, default y) ---
+        SUBPAGE="$(get_env SUBPAGE y)"
+        ask SUBPAGE "Halaman subscription per akun (https://domain/sub/USER)? (y/n, default ${SUBPAGE:-y})" "${SUBPAGE:-y}"
+        SUBPAGE="$(echo "${SUBPAGE:-y}" | tr '[:upper:]' '[:lower:]')"
     fi
     AUTOGEN_PASS="no"
     if [[ "$UPDATE_MODE" == "yes" ]]; then
@@ -386,6 +391,7 @@ set_env OVPN "${OVPN:-n}"
 set_env ZIVPN "${ZIVPN:-n}"
 [[ "${OVPN:-n}" == "y" ]] && set_env OVPN_PORTS "${OVPN_PORTS:-1194 2200}"
 [[ "${ZIVPN:-n}" == "y" ]] && set_env ZIVPN_PORT "${ZIVPN_PORT:-5667}"
+set_env SUBPAGE "${SUBPAGE:-y}"
 [[ "${SLOWDNS:-n}" == "y" ]] && {
     set_env SLOWDNS_NS "$SLOWDNS_NS"
     set_env SLOWDNS_NS2 "$SLOWDNS_NS2"
@@ -715,6 +721,10 @@ EOF
     tunnel_setup || msg_warn "Layanan tambahan (udpgw/squid) sebagian gagal."
     # OpenVPN / ZIVPN (opsional)
     vpn_setup || msg_warn "VPN tambahan (OpenVPN/ZIVPN) sebagian gagal."
+    # Halaman subscription per akun (opsional)
+    if sub_enabled; then
+        sub_write_pages || msg_warn "Halaman subscription gagal dibuat."
+    fi
 else
     svc start xray || true
     have_cmd dropbear && svc start dropbear || true

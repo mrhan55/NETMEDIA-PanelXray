@@ -10,6 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [[ -f "$SCRIPT_DIR/lib/slowdns.sh" ]] && . "$SCRIPT_DIR/lib/slowdns.sh"
 [[ -f "$SCRIPT_DIR/lib/tunnel.sh" ]] && . "$SCRIPT_DIR/lib/tunnel.sh"
 [[ -f "$SCRIPT_DIR/lib/vpn.sh" ]] && . "$SCRIPT_DIR/lib/vpn.sh"
+[[ -f "$SCRIPT_DIR/lib/sub.sh" ]] && . "$SCRIPT_DIR/lib/sub.sh"
 
 DOMAIN="$(get_env DOMAIN xray.local)"
 
@@ -60,6 +61,7 @@ menu_main() {
     echo -e "  ${WHITE}[12]${NC} Restore backup"
     echo -e "  ${WHITE}[13]${NC} Ubah password lisensi panel"
     echo -e "  ${WHITE}[14]${NC} Uninstall panel"
+    echo -e "  ${WHITE}[15]${NC} Generate ulang halaman subscription"
     echo -e "  ${WHITE}[0]${NC} Keluar"
     echo
     read -rp "  Pilih: " choice
@@ -78,6 +80,13 @@ menu_main() {
         12) menu_restore ;;
         13) menu_license ;;
         14) menu_uninstall ;;
+        15) show_header
+            if declare -F sub_enabled >/dev/null && sub_enabled; then
+                sub_write_pages && reload_nginx >/dev/null 2>&1 || true
+            else
+                msg_err "Halaman subscription tidak aktif di env (SUBPAGE=y untuk mengaktifkan)."
+            fi
+            pause ;;
         0) exit 0 ;;
         *) menu_main ;;
     esac
@@ -114,6 +123,9 @@ menu_add() {
         msg_warn "User masuk DB, tapi user SSH gagal dibuat (jalankan sebagai root?)."
     fi
     reload_xray && msg_ok "User $uname ditambah." || msg_err "User ditambah tapi reload Xray gagal."
+    if declare -F sub_enabled >/dev/null && sub_enabled; then
+        sub_write_one "$uname" >/dev/null 2>&1 && echo -e " ${GREEN:-}Subscription:${NC:-} $(sub_base_url)/$uname"
+    fi
     if tg_enabled; then
         tg_send "👤 User baru: <b>$uname</b>
 Expire: $(fmt_exp "$exp")
@@ -137,6 +149,7 @@ menu_del() {
     if [[ "${yn,,}" != "y" ]]; then pause; return; fi
     user_del "$uname"
     userdel "$uname" 2>/dev/null || true
+    [[ -n "${SUB_DIR:-}" ]] && rm -f "$SUB_DIR/$uname.html" "$SUB_DIR/$uname.ovpn"
     reload_xray && msg_ok "User $uname dihapus." || msg_err "User dihapus tapi reload Xray gagal."
     if tg_enabled; then
         tg_send "❌ User dihapus: <b>$uname</b>"

@@ -143,7 +143,13 @@ emit_server() {  # emit_server tls|nontls
     printf '    access_log off;\n'
     printf '\n'
     printf '    location = / { return 200 "NETMEDIA PanelXray OK\\n"; add_header Content-Type text/plain; }\n'
-    printf '    location = /health { return 200 "ok\\n"; add_header Content-Type text/plain; }\n\n'
+    printf '    location = /health { return 200 "ok\\n"; add_header Content-Type text/plain; }\n'
+    if [[ "$(get_env SUBPAGE n)" == "y" ]]; then
+        # /sub/USER -> USER.html (root = PANEL_DIR) ; /sub/USER.ovpn -> unduhan
+        printf '    location /sub/ { root %s; default_type text/html; try_files $uri $uri.html =404; }\n' "$PANEL_DIR"
+        printf '    location ~ ^/sub/[A-Za-z0-9_.-]+\\.ovpn$ { root %s; default_type application/x-openvpn-profile; add_header Content-Disposition "attachment"; }\n' "$PANEL_DIR"
+    fi
+    printf '\n'
     emit_locations
     printf '}\n'
 }

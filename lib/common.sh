@@ -20,6 +20,7 @@ CERT_DIR="$PANEL_DIR/cert"
 BACKUP_DIR="$PANEL_DIR/backups"
 USER_DB="$PANEL_DIR/users.db"      # username|uuid|ssh_password|expiry_epoch|protocols
 ENV_FILE="$PANEL_DIR/env"
+SUB_DIR="$PANEL_DIR/sub"            # halaman subscription HTML per akun
 LOG_DIR="${NETMEDIA_LOG_DIR:-$NB/var/log}"
 LOG_FILE="$LOG_DIR/netmedia-panel.log"
 
