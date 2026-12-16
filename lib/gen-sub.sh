@@ -7,9 +7,12 @@
 # ============================================================
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-. "$SCRIPT_DIR/lib/common.sh"
-. "$SCRIPT_DIR/lib/vpn.sh"
-. "$SCRIPT_DIR/lib/sub.sh"
+# di repo: <root>/lib/gen-sub.sh ; di VPS: /opt/netmedia-panel/lib/gen-sub.sh
+LIB_DIR="$SCRIPT_DIR"
+[[ -f "$LIB_DIR/common.sh" ]] || LIB_DIR="$SCRIPT_DIR/lib"
+. "$LIB_DIR/common.sh"
+. "$LIB_DIR/vpn.sh"
+. "$LIB_DIR/sub.sh"
 
 TARGET="${1:-}"
 
