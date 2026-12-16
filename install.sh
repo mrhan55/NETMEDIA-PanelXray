@@ -50,6 +50,7 @@ export DEBIAN_FRONTEND=noninteractive
 . "$SCRIPT_DIR/lib/license.sh"
 . "$SCRIPT_DIR/lib/slowdns.sh"
 . "$SCRIPT_DIR/lib/tunnel.sh"
+. "$SCRIPT_DIR/lib/vpn.sh"
 
 UPDATE_MODE="no"
 UPDATE_RECONFIG="no"
@@ -277,6 +278,8 @@ else
     UDPGW="$(get_env UDPGW n)"; SQUID="$(get_env SQUID n)"
     UDPGW_PORTS="$(get_env UDPGW_PORTS '7100 7200 7300')"
     SQUID_PORTS="$(get_env SQUID_PORTS '3128 8000')"
+    OVPN="$(get_env OVPN n)"; ZIVPN="$(get_env ZIVPN n)"
+    OVPN_PORTS="$(get_env OVPN_PORTS '1194 2200')"; ZIVPN_PORT="$(get_env ZIVPN_PORT 5667)"
     if [[ "$ASSUME_YES" != "yes" ]]; then
         echo
         echo -e "${WHITE}--- Layanan tambahan (opsional) ---${NC}"
@@ -291,6 +294,21 @@ else
         if [[ "$SQUID" == "y" ]]; then
             ask SQUID_PORTS "Port Squid (pisah spasi)" "${SQUID_PORTS}"
             SQUID_PORTS="${SQUID_PORTS:-3128 8000}"
+        fi
+        # --- VPN tambahan: OpenVPN + ZIVPN ---
+        echo
+        echo -e "${WHITE}--- VPN tambahan (opsional) ---${NC}"
+        ask OVPN "Pasang OpenVPN (TCP)? (y/n, default ${OVPN:-n})" "${OVPN:-n}"
+        OVPN="$(echo "${OVPN:-n}" | tr '[:upper:]' '[:lower:]')"
+        if [[ "$OVPN" == "y" ]]; then
+            ask OVPN_PORTS "Port TCP OpenVPN (pisah spasi)" "${OVPN_PORTS}"
+            OVPN_PORTS="${OVPN_PORTS:-1194 2200}"
+        fi
+        ask ZIVPN "Pasang ZIVPN (UDP)? (y/n, default ${ZIVPN:-n})" "${ZIVPN:-n}"
+        ZIVPN="$(echo "${ZIVPN:-n}" | tr '[:upper:]' '[:lower:]')"
+        if [[ "$ZIVPN" == "y" ]]; then
+            ask ZIVPN_PORT "Port UDP ZIVPN" "${ZIVPN_PORT}"
+            ZIVPN_PORT="${ZIVPN_PORT:-5667}"
         fi
     fi
     AUTOGEN_PASS="no"
@@ -325,6 +343,8 @@ if [[ "${SLOWDNS:-n}" == "y" ]]; then
 else
     echo "  SlowDNS    : tidak (bisa dipasang nanti: bash install.sh --update --reconfigure)"
 fi
+echo "  VPN ekstra : OVPN=$([[ "${OVPN:-n}" == y ]] && echo "ya (TCP ${OVPN_PORTS:-1194 2200})" || echo tidak)  ZIVPN=$([[ "${ZIVPN:-n}" == y ]] && echo "ya (UDP ${ZIVPN_PORT:-5667})" || echo tidak)"
+echo "  Proxy/udp  : Squid=$([[ "${SQUID:-n}" == y ]] && echo "ya (${SQUID_PORTS:-3128 8000})" || echo tidak)  udpgw=$([[ "${UDPGW:-n}" == y ]] && echo "ya (${UDPGW_PORTS:-7100 7200 7300})" || echo tidak)"
 if [[ "$UPDATE_MODE" == "yes" ]]; then
     echo "  Admin      : ${ADMIN_USER:-?} (dipertahankan)"
 else
@@ -362,6 +382,10 @@ set_env UDPGW "${UDPGW:-n}"
 set_env SQUID "${SQUID:-n}"
 [[ "${UDPGW:-n}" == "y" ]] && set_env UDPGW_PORTS "$UDPGW_PORTS"
 [[ "${SQUID:-n}" == "y" ]] && set_env SQUID_PORTS "$SQUID_PORTS"
+set_env OVPN "${OVPN:-n}"
+set_env ZIVPN "${ZIVPN:-n}"
+[[ "${OVPN:-n}" == "y" ]] && set_env OVPN_PORTS "${OVPN_PORTS:-1194 2200}"
+[[ "${ZIVPN:-n}" == "y" ]] && set_env ZIVPN_PORT "${ZIVPN_PORT:-5667}"
 [[ "${SLOWDNS:-n}" == "y" ]] && {
     set_env SLOWDNS_NS "$SLOWDNS_NS"
     set_env SLOWDNS_NS2 "$SLOWDNS_NS2"
@@ -689,6 +713,8 @@ EOF
     fi
     # BadVPN udpgw / Squid (opsional)
     tunnel_setup || msg_warn "Layanan tambahan (udpgw/squid) sebagian gagal."
+    # OpenVPN / ZIVPN (opsional)
+    vpn_setup || msg_warn "VPN tambahan (OpenVPN/ZIVPN) sebagian gagal."
 else
     svc start xray || true
     have_cmd dropbear && svc start dropbear || true
@@ -696,6 +722,7 @@ else
     if slowdns_enabled; then
         slowdns_setup || msg_warn "SlowDNS gagal dipasang."
     fi
+    vpn_setup || msg_warn "VPN tambahan (OpenVPN/ZIVPN) sebagian gagal."
 fi
 
 if [[ "$UPDATE_MODE" == "yes" ]]; then

@@ -8,6 +8,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/common.sh"
 [[ -f "$SCRIPT_DIR/lib/license.sh" ]] && . "$SCRIPT_DIR/lib/license.sh"
 [[ -f "$SCRIPT_DIR/lib/slowdns.sh" ]] && . "$SCRIPT_DIR/lib/slowdns.sh"
+[[ -f "$SCRIPT_DIR/lib/tunnel.sh" ]] && . "$SCRIPT_DIR/lib/tunnel.sh"
+[[ -f "$SCRIPT_DIR/lib/vpn.sh" ]] && . "$SCRIPT_DIR/lib/vpn.sh"
 
 DOMAIN="$(get_env DOMAIN xray.local)"
 
@@ -495,6 +497,12 @@ menu_services() {
     if declare -F squid_enabled >/dev/null && squid_enabled; then
         echo " Squid proxy    : $(tunnel_svc_action status squid 2>/dev/null)  (port: $(squid_ports))"
     fi
+    if declare -F ovpn_enabled >/dev/null && ovpn_enabled; then
+        echo " OpenVPN        : $(ovpn_svc_action status 2>/dev/null)  (TCP: $(ovpn_ports))"
+    fi
+    if declare -F zivpn_enabled >/dev/null && zivpn_enabled; then
+        echo " ZIVPN          : $(zivpn_svc_action status 2>/dev/null)  (UDP: $(get_env ZIVPN_PORT 5667))"
+    fi
     echo
     echo -e "  ${WHITE}[1]${NC} Restart semua"
     echo -e "  ${WHITE}[2]${NC} Restart Xray"
@@ -514,17 +522,23 @@ menu_services() {
     case "$choice" in
         1) for s in xray nginx dropbear bot; do echo "$s: $(svc restart "$s" 2>&1)"; done
            if declare -F udpgw_enabled >/dev/null && udpgw_enabled; then echo "udpgw: $(tunnel_svc_action restart udpgw 2>&1)"; fi
-           if declare -F squid_enabled >/dev/null && squid_enabled; then echo "squid: $(tunnel_svc_action restart squid 2>&1)"; fi ;;
+           if declare -F squid_enabled >/dev/null && squid_enabled; then echo "squid: $(tunnel_svc_action restart squid 2>&1)"; fi
+           if declare -F ovpn_enabled >/dev/null && ovpn_enabled; then echo "ovpn: $(ovpn_svc_action restart 2>&1)"; fi
+           if declare -F zivpn_enabled >/dev/null && zivpn_enabled; then echo "zivpn: $(zivpn_svc_action restart 2>&1)"; fi ;;
         2) echo "xray: $(svc restart xray 2>&1)" ;;
         3) echo "nginx: $(svc restart nginx 2>&1)" ;;
         4) echo "dropbear: $(svc restart dropbear 2>&1)" ;;
         5) echo "bot: $(svc restart bot 2>&1)" ;;
         6) for s in xray nginx dropbear bot; do echo "$s: $(svc stop "$s" 2>&1)"; done
            if declare -F udpgw_enabled >/dev/null && udpgw_enabled; then echo "udpgw: $(tunnel_svc_action stop udpgw 2>&1)"; fi
-           if declare -F squid_enabled >/dev/null && squid_enabled; then echo "squid: $(tunnel_svc_action stop squid 2>&1)"; fi ;;
+           if declare -F squid_enabled >/dev/null && squid_enabled; then echo "squid: $(tunnel_svc_action stop squid 2>&1)"; fi
+           if declare -F ovpn_enabled >/dev/null && ovpn_enabled; then echo "ovpn: $(ovpn_svc_action stop 2>&1)"; fi
+           if declare -F zivpn_enabled >/dev/null && zivpn_enabled; then echo "zivpn: $(zivpn_svc_action stop 2>&1)"; fi ;;
         7) for s in nginx dropbear xray bot; do echo "$s: $(svc start "$s" 2>&1)"; done
            if declare -F udpgw_enabled >/dev/null && udpgw_enabled; then echo "udpgw: $(tunnel_svc_action start udpgw 2>&1)"; fi
-           if declare -F squid_enabled >/dev/null && squid_enabled; then echo "squid: $(tunnel_svc_action start squid 2>&1)"; fi ;;
+           if declare -F squid_enabled >/dev/null && squid_enabled; then echo "squid: $(tunnel_svc_action start squid 2>&1)"; fi
+           if declare -F ovpn_enabled >/dev/null && ovpn_enabled; then echo "ovpn: $(ovpn_svc_action start 2>&1)"; fi
+           if declare -F zivpn_enabled >/dev/null && zivpn_enabled; then echo "zivpn: $(zivpn_svc_action start 2>&1)"; fi ;;
         8) if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then
                echo "dnstt  : $(slowdns_svc_action restart dnstt 2>&1)"
                echo "ePro   : $(slowdns_svc_action restart slowdns 2>&1)"

@@ -45,6 +45,10 @@ get_env() {  # get_env KEY [default]
     local key="$1" def="${2:-}" val=""
     if [[ -f "$ENV_FILE" ]]; then
         val=$(grep -m1 -E "^${key}=" "$ENV_FILE" 2>/dev/null | cut -d'=' -f2-)
+        # buang kutip pembungkus (set_env mengutip nilai berspasi)
+        if [[ "$val" == \"*\" || "$val" == \'*\' ]]; then
+            val="${val:1:${#val}-2}"
+        fi
     fi
     echo "${val:-$def}"
 }
@@ -52,6 +56,10 @@ get_env() {  # get_env KEY [default]
 set_env() {  # set_env KEY VALUE  (aman untuk spasi, /, &, |, kutip)
     local key="$1"; shift
     local val="$*"
+    # nilai berspasi dikutip supaya aman saat env di-source (mis. "1194 2200")
+    if [[ "$val" == *" "* && "$val" != '"'*'"' && "$val" != \'*\' ]]; then
+        val="\"${val//\\/\\\\}\""
+    fi
     mkdir -p "$PANEL_DIR"
     touch "$ENV_FILE"; chmod 600 "$ENV_FILE" 2>/dev/null || true
     local tmp; tmp="$(mktemp "${TMPDIR:-/tmp}/.env.XXXXXX")"
