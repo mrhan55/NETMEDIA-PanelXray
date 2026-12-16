@@ -128,13 +128,13 @@ sub_render() {
     badvpn_ports="$(get_env UDPGW_PORTS '7100 7200 7300' | tr ' ' ',' | sed 's/,/, /g')"
 
     local alt_tls; alt_tls="$(get_env PORT_ALT_TLS '8443 8880' | tr ' ' ',' | sed 's/,/, /g')"
-    local oport zport ns1 ns2 pub_hc pub_dnstt
+    local oport zport ns1 ns2 pub_slow
     oport="$(ovpn_ports | tr ' ' ',' | sed 's/,/, /g')"
     zport="$(get_env ZIVPN_PORT 5667)"
     ns1="$(get_env SLOWDNS_NS ns).${dom}"
     ns2="$(get_env SLOWDNS_NS2 ns-hc).${dom}"
-    pub_hc="$(sub_pubkey)"
-    pub_dnstt="$(sub_pubkey_from_key /etc/slowdns/dnstt-server.key)"
+    # satu keypair dipakai dua NS (ePro :53 dan dnstt :5300) -> satu pubkey
+    pub_slow="$(sub_pubkey)"
 
     local trojan_links vless_links vmess_links
     trojan_links="$(sub_proto_links "$u" trojan)"
@@ -197,9 +197,9 @@ ul.lst li:last-child{border-bottom:0}
   <div class="kv"><div class="k">UUID</div><div class="v" style="font-size:12px">${uuid}</div></div>
   <div class="kv"><div class="k">Kuota / Devices</div><div class="v">$(get_env DEVICE_LIMIT 'Tanpa batas')</div></div>
   <div class="kv"><div class="k">Traffic</div><div class="v">$(sub_traffic_html "$u")</div></div>
-  <div class="kv"><div class="k">NS Host (Tomato/dnstt)</div><div class="v">${ns1}<br><span class="muted">pubkey:</span> <span style="font-size:11px">${pub_dnstt}</span></div></div>
-  <div class="kv"><div class="k">NS Host HC (ePro)</div><div class="v">${ns2}<br><span class="muted">pubkey:</span> <span style="font-size:11px">${pub_hc}</span></div></div>
-  <div class="kv"><div class="k">Port SlowDNS</div><div class="v">UDP ${pdnstt} (ns) / UDP ${pslow} (ns-hc)</div></div>
+  <div class="kv"><div class="k">NS Host (Tomato)</div><div class="v">${ns1}<br><span class="muted">pubkey:</span> <span style="font-size:11px">${pub_slow}</span></div></div>
+  <div class="kv"><div class="k">NS Host (HTTP Custom)</div><div class="v">${ns2}<br><span class="muted">pubkey:</span> <span style="font-size:11px">${pub_slow}</span></div></div>
+  <div class="kv"><div class="k">Port SlowDNS</div><div class="v">UDP ${pslow} (HTTP Custom) / UDP ${pdnstt} (Tomato)</div></div>
 </div>
 
 <!-- CREDENTIALS -->
@@ -229,8 +229,8 @@ ul.lst li:last-child{border-bottom:0}
     <div class="pr"><span class="k">SSH WS SSL alternatif</span><span class="v">${alt_tls}</span></div>
     <div class="pr"><span class="k">SSH WS non-TLS alternatif</span><span class="v">${squid_ports}</span></div>
     <div class="pr"><span class="k">SSH Dropbear</span><span class="v">${pdb}</span></div>
-    <div class="pr"><span class="k">SlowDNS (dnstt)</span><span class="v">NS: <code>${ns1}</code> / PubKey: <code>${pub_dnstt}</code></span></div>
-    <div class="pr"><span class="k">SlowDNS HC (Tomato/HC)</span><span class="v">NS: <code>${ns2}</code> / PubKey: <code>${pub_hc}</code> / Port: ${pslow}</span></div>
+    <div class="pr"><span class="k">SlowDNS (Tomato)</span><span class="v">NS: <code>${ns1}</code> / PubKey: <code>${pub_slow}</code> / Port: ${pdnstt}</span></div>
+    <div class="pr"><span class="k">SlowDNS (HTTP Custom)</span><span class="v">NS: <code>${ns2}</code> / PubKey: <code>${pub_slow}</code> / Port: ${pslow}</span></div>
   </div>
   </div>
 
