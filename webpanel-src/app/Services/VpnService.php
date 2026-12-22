@@ -155,6 +155,9 @@ class VpnService
                 if ($svc === 'ssh') {
                     // SSH mengikuti user OS, bukan kolom protokol
                     if (!isset($osUsers[$user])) continue;
+                } elseif ($svc === 'zvpn') {
+                    // ZVPN = akun PAM/OS (sama seperti SSH), tampilkan jika user ada di OS
+                    if (!isset($osUsers[$user])) continue;
                 } elseif (!isset($has[$svc])) {
                     continue;
                 }
