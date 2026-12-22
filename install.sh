@@ -255,24 +255,36 @@ else
     ask PORT_DB "Port Dropbear internal localhost" "${OLD_PDB:-143}"
     PORT_DB="${PORT_DB:-143}"
 
-    # SlowDNS / DNS tunnel (opsional): 2 NS, dnstt-server UDP 53 + ePro UDP 5300
+    PORT_ALT_TLS="$(get_env PORT_ALT_TLS '8443')"
+    PORT_ALT_NTLS="$(get_env PORT_ALT_NTLS '2086 8080 8880')"
+    ask PORT_ALT_TLS "Port TLS alternatif nginx (pisah spasi)" "$PORT_ALT_TLS"
+    PORT_ALT_TLS="${PORT_ALT_TLS:-8443}"
+    ask PORT_ALT_NTLS "Port non-TLS alternatif nginx (pisah spasi)" "$PORT_ALT_NTLS"
+    PORT_ALT_NTLS="${PORT_ALT_NTLS:-2086 8080 8880}"
+    BHTTP_PORTS="$(get_env BHTTP_PORTS '')"; HCR_PORTS="$(get_env HCR_PORTS '')"
+    ask BHTTP_PORTS "Port BHTTP (kosongkan = tidak dipasang)" "$BHTTP_PORTS"
+    ask HCR_PORTS "Port HCR (kosongkan = tidak dipasang)" "$HCR_PORTS"
+
+    # SlowDNS / DNS tunnel (opsional): 2 NS, dnstt-server + hc-server, dnsdist :53
     echo
     echo -e "${WHITE}--- SlowDNS / DNS tunnel (opsional) ---${NC}"
-    ask SLOWDNS "Pasang SlowDNS (dnstt + ePro)? (y/n, default n)" "${OLD_SLOWDNS:-n}"
+    ask SLOWDNS "Pasang SlowDNS (dnstt + hc-server)? (y/n, default n)" "${OLD_SLOWDNS:-n}"
     SLOWDNS="$(echo "${SLOWDNS:-n}" | tr '[:upper:]' '[:lower:]')"
     if [[ "$SLOWDNS" == "y" ]]; then
         ask SLOWDNS_NS "Subdomain NS utama (mis. ns)" "${OLD_SLOWDNS_NS:-ns}"
         SLOWDNS_NS="${SLOWDNS_NS:-ns}"
-        ask SLOWDNS_NS2 "Subdomain NS HC (untuk HTTP Custom, mis. ns-hc)" "${OLD_SLOWDNS_NS2:-ns-hc}"
+        ask SLOWDNS_NS2 "Subdomain NS HC (HTTP Custom, mis. ns-hc)" "${OLD_SLOWDNS_NS2:-ns-hc}"
         SLOWDNS_NS2="${SLOWDNS_NS2:-ns-hc}"
-        ask PORT_DNSTT "Port UDP dnstt-server (NS utama)" "${OLD_PDNSTT:-53}"
-        PORT_DNSTT="${PORT_DNSTT:-53}"
-        ask PORT_SLOWDNS "Port UDP slowdns ePro (NS HC)" "${OLD_PSLOWDNS:-5300}"
-        PORT_SLOWDNS="${PORT_SLOWDNS:-5300}"
-        ask SLOWDNS_UPSTREAM "Upstream target dnstt (biasanya 127.0.0.1:22 untuk SSH, atau port Xray)" "${OLD_SLOWDNS_UP:-127.0.0.1:22}"
+        ask PORT_DNSTT "Port UDP dnstt-server (NS utama)" "${OLD_PDNSTT:-5300}"
+        PORT_DNSTT="${PORT_DNSTT:-5300}"
+        ask PORT_SLOWDNS "Port UDP hc-server (NS HC)" "${OLD_PSLOWDNS:-5301}"
+        PORT_SLOWDNS="${PORT_SLOWDNS:-5301}"
+        ask SLOWDNS_UPSTREAM "Upstream target (biasanya 127.0.0.1:22 untuk SSH, atau port Xray)" "${OLD_SLOWDNS_UP:-127.0.0.1:22}"
         SLOWDNS_UPSTREAM="${SLOWDNS_UPSTREAM:-127.0.0.1:22}"
+        ask DNSDIST "Pasang dnsdist sebagai dispatcher :53? (y/n, default y)" "$(get_env DNSDIST y)"
+        DNSDIST="$(echo "${DNSDIST:-y}" | tr '[:upper:]' '[:lower:]')"
     else
-        SLOWDNS_NS=""; SLOWDNS_NS2=""; PORT_DNSTT=""; PORT_SLOWDNS=""; SLOWDNS_UPSTREAM=""
+        SLOWDNS_NS=""; SLOWDNS_NS2=""; PORT_DNSTT=""; PORT_SLOWDNS=""; SLOWDNS_UPSTREAM=""; DNSDIST="n"
     fi
 
     # --- Layanan tambahan: BadVPN (udpgw) + Squid ---
@@ -313,8 +325,14 @@ else
         fi
         # --- Halaman subscription (opsional, default y) ---
         SUBPAGE="$(get_env SUBPAGE y)"
-        ask SUBPAGE "Halaman subscription per akun (https://domain/sub/USER)? (y/n, default ${SUBPAGE:-y})" "${SUBPAGE:-y}"
+        ask SUBPAGE "Halaman subscription per akun (https://domain/sub?id=USER)? (y/n, default ${SUBPAGE:-y})" "${SUBPAGE:-y}"
         SUBPAGE="$(echo "${SUBPAGE:-y}" | tr '[:upper:]' '[:lower:]')"
+        if [[ "$SUBPAGE" == "y" ]]; then
+            # SUB_HOST = host publik untuk link subscription (boleh beda dari DOMAIN,
+            # mis. ini.domain yang dipakai sebagai endpoint SlowDNS/dnsdist).
+            ask SUB_HOST "Host link subscription (default ini.\${IN_DOMAIN})" "$(get_env SUB_HOST "ini.${IN_DOMAIN}")"
+            SUB_HOST="${SUB_HOST:-ini.${IN_DOMAIN}}"
+        fi
     fi
     AUTOGEN_PASS="no"
     if [[ "$UPDATE_MODE" == "yes" ]]; then
@@ -342,9 +360,12 @@ echo "  Domain     : $IN_DOMAIN"
 echo "  TLS mode   : $TLS_MODE (1=TLS 2=nonTLS 3=keduanya)"
 echo "  Bug host   : ${BUG_HOST:-tidak ada}"
 echo "  Port       : TLS=$PORT_TLS nonTLS=$PORT_NONTLS dropbear-int=127.0.0.1:$PORT_DB"
+echo "               TLS-alt=${PORT_ALT_TLS:-8443} nonTLS-alt=${PORT_ALT_NTLS:-2086 8080 8880}"
+[[ -n "${BHTTP_PORTS:-}" ]] && echo "               BHTTP=$BHTTP_PORTS"
+[[ -n "${HCR_PORTS:-}" ]] && echo "               HCR=$HCR_PORTS"
 if [[ "${SLOWDNS:-n}" == "y" ]]; then
     echo "  SlowDNS    : YA  NS=${SLOWDNS_NS:-ns}.$IN_DOMAIN (UDP $PORT_DNSTT) + NS-HC=${SLOWDNS_NS2:-ns-hc}.$IN_DOMAIN (UDP $PORT_SLOWDNS)"
-    echo "               upstream=$SLOWDNS_UPSTREAM"
+    echo "               upstream=$SLOWDNS_UPSTREAM  dnsdist :53=$([[ "${DNSDIST:-y}" == y ]] && echo ya || echo tidak)"
 else
     echo "  SlowDNS    : tidak (bisa dipasang nanti: bash install.sh --update --reconfigure)"
 fi
@@ -382,7 +403,12 @@ set_env PATH_TROJAN "$PATH_TROJAN"
 set_env PORT_TLS "$PORT_TLS"
 set_env PORT_NONTLS "$PORT_NONTLS"
 set_env PORT_DB "$PORT_DB"
+set_env PORT_ALT_TLS "${PORT_ALT_TLS:-8443}"
+set_env PORT_ALT_NTLS "${PORT_ALT_NTLS:-2086 8080 8880}"
+set_env BHTTP_PORTS "${BHTTP_PORTS:-}"
+set_env HCR_PORTS "${HCR_PORTS:-}"
 set_env SLOWDNS "${SLOWDNS:-n}"
+set_env DNSDIST "${DNSDIST:-n}"
 set_env UDPGW "${UDPGW:-n}"
 set_env SQUID "${SQUID:-n}"
 [[ "${UDPGW:-n}" == "y" ]] && set_env UDPGW_PORTS "$UDPGW_PORTS"
@@ -392,6 +418,7 @@ set_env ZIVPN "${ZIVPN:-n}"
 [[ "${OVPN:-n}" == "y" ]] && set_env OVPN_PORTS "${OVPN_PORTS:-1194 2200}"
 [[ "${ZIVPN:-n}" == "y" ]] && set_env ZIVPN_PORT "${ZIVPN_PORT:-5667}"
 set_env SUBPAGE "${SUBPAGE:-y}"
+set_env SUB_HOST "${SUB_HOST:-ini.${IN_DOMAIN}}"
 [[ "${SLOWDNS:-n}" == "y" ]] && {
     set_env SLOWDNS_NS "$SLOWDNS_NS"
     set_env SLOWDNS_NS2 "$SLOWDNS_NS2"
@@ -587,9 +614,8 @@ msg_ok "Config Xray valid: $CONF_DIR/config.json"
 msg_info "Generate config nginx..."
 if have_cmd nginx; then
     mkdir -p "$NB/etc/nginx/sites-available" "$NB/etc/nginx/sites-enabled" 2>/dev/null || true
-    if bash "$CODE_DIR/lib/gen-nginx.sh" > "$NB/etc/nginx/sites-available/netmedia.conf"; then
+    if bash "$CODE_DIR/lib/gen-nginx.sh" > "$NB/etc/nginx/sites-enabled/netmedia.conf"; then
         # enable site (Debian layout); untuk layout lain tetap aman
-        ln -sf "$NB/etc/nginx/sites-available/netmedia.conf" "$NB/etc/nginx/sites-enabled/netmedia.conf" 2>/dev/null || true
         rm -f "$NB/etc/nginx/sites-enabled/default" 2>/dev/null || true
         if nginx -t >/dev/null 2>&1; then
             msg_ok "Config nginx valid."
@@ -664,6 +690,7 @@ CRON_ADD "*/10 * * * *" "$CODE_DIR/scripts/expiry-sweep.sh >> $LOG_FILE 2>&1"
 # watchdog: satu script, mode otomatis (systemd untuk VPS biasa, svc+cron untuk sandbox)
 CRON_ADD "@reboot" "sleep 20; bash $CODE_DIR/scripts/keepalive.sh"
 CRON_ADD "* * * * *" "bash $CODE_DIR/scripts/keepalive.sh"
+CRON_ADD "* * * * *" "bash $CODE_DIR/lib/gen-status.sh >/dev/null 2>&1"
 msg_ok "Watchdog keepalive terpasang (cron tiap menit + @reboot; mode dipilih otomatis)."
 msg_ok "Cron terpasang."
 

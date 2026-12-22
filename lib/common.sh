@@ -212,6 +212,34 @@ user_get() {  # user_get USER -> baris db
     awk -F'|' -v u="$1" '$1==u{print; exit}' "$USER_DB" 2>/dev/null || true
 }
 
+# Label protokol yang ringkas untuk daftar/info:
+# semua layanan -> "multi akun"; sebagian -> "vless+ssh" dsb.
+# Field proto di users.db = protokol Xray; SSH/OVPN/ZVPN mengikuti akun SSH
+# (OVPN & ZVPN memakai username+password yang sama), jadi "all" mencakup semuanya.
+proto_label() {  # proto_label PROTO_FIELD
+    local p="${1:-}" out="" x all=1
+    [[ "$p" == "all" ]] && { echo "multi akun"; return 0; }
+    [[ -z "$p" || "$p" == "-" ]] && { echo "-"; return 0; }
+    # "multi akun" hanya jika akun memuat SEMUA protokol: vless, vmess, trojan, ssh.
+    for x in vless vmess trojan ssh; do
+        [[ ",${p}," == *",${x},"* || "$p" == *"$x"* ]] || all=0
+    done
+    (( all == 1 )) && { echo "multi akun"; return 0; }
+    out="${p//,/+}"
+    echo "$out"
+}
+
+# Daftar layanan yang benar-benar bisa dipakai akun ini (untuk info detail).
+proto_services() {  # proto_services PROTO_FIELD -> "SSH OVPN ZVPN VLESS ..."
+    local p="${1:-}" s="" has_ssh=0
+    [[ "$p" == "all" || "$p" == *"ssh"* ]] && has_ssh=1
+    (( has_ssh )) && s="SSH OVPN ZVPN"
+    [[ "$p" == "all" || "$p" == *"vless"* ]]  && s+=" VLESS"
+    [[ "$p" == "all" || "$p" == *"vmess"* ]]  && s+=" VMESS"
+    [[ "$p" == "all" || "$p" == *"trojan"* ]] && s+=" TROJAN"
+    echo "${s# }"
+}
+
 user_add() {  # user_add USER UUID PASS EXPIRY PROTO
     local u="$1" uuid="$2" pass="$3" exp="$4" proto="${5:-vless,vmess,trojan}"
     db_init
@@ -234,15 +262,29 @@ user_expiry_set() {  # user_expiry_set USER EPOCH
     rm -f "$tmp"
 }
 
-users_active() {  # cetak baris user yang belum expired
+users_active() {  # cetak baris user yang belum expired dan tidak disuspend
     local u uuid pass exp proto
     [[ -f "$USER_DB" ]] || return 0
     while IFS='|' read -r u uuid pass exp proto; do
         [[ -z "$u" ]] && continue
         is_expired "$exp" && continue
+        [[ -f "$PANEL_DIR/suspended/$u" ]] && continue
         echo "$u|$uuid|$pass|$exp|$proto"
     done < "$USER_DB"
 }
+
+user_suspend() {  # user_suspend USER [ALASAN] -> tandai user agar dilewati gen-xray
+    local u="$1" reason="${2:-manual}"
+    [[ -z "$u" ]] && return 1
+    mkdir -p "$PANEL_DIR/suspended"
+    printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$reason" > "$PANEL_DIR/suspended/$u"
+}
+
+user_unsuspend() {  # user_unsuspend USER -> hapus tanda suspend
+    rm -f "$PANEL_DIR/suspended/${1:-}"
+}
+
+user_is_suspended() { [[ -n "${1:-}" && -f "$PANEL_DIR/suspended/$1" ]]; }
 
 users_count_active() { users_active | grep -c . || true; }
 
@@ -257,13 +299,15 @@ route_table() {
 vless|ws|${pv:-/vless}|10001|VLESS-WS
 vmess|ws|${pm:-/vmess}|10002|VMESS-WS
 trojan|ws|${pt:-/trojan}|10003|TROJAN-WS
-vless|httpupgrade|/vlessup|10004|VLESS-HTTPUpgrade
+vless|httpupgrade|/vless-hu|10004|VLESS-HTTPUpgrade
 vless|grpc|vless-grpc|10005|VLESS-gRPC
 vmess|grpc|vmess-grpc|10006|VMESS-gRPC
 trojan|grpc|trojan-grpc|10007|TROJAN-gRPC
 vless|xhttp|/vless-xh|10008|VLESS-XHTTP
 vmess|xhttp|/vmess-xh|10009|VMESS-XHTTP
 trojan|xhttp|/trojan-xh|10010|TROJAN-XHTTP
+vmess|httpupgrade|/vmess-hu|10011|VMESS-HTTPUpgrade
+trojan|httpupgrade|/trojan-hu|10012|TROJAN-HTTPUpgrade
 EOF
 }
 
@@ -551,9 +595,39 @@ stats_raw() {  # stats_raw [pattern] -> baris "name|value"
     else
         out="$("$xb" api statsquery --server=127.0.0.1:10085 2>/dev/null)" || return 1
     fi
+    # Xray 25+ mengeluarkan JSON ({"stat":[{"name":...,"value":...}]});
+    # versi lama mengeluarkan teks protobuf (name: / value:).
+    if printf '%s' "$out" | grep -q '"stat"'; then
+        if command -v python3 >/dev/null 2>&1; then
+            printf '%s' "$out" | python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for s in d.get("stat", []):
+    n, v = s.get("name"), s.get("value")
+    if n and isinstance(v, int):
+        print("%s|%d" % (n, v))
+'
+            return 0
+        fi
+        # fallback tanpa python3: ambil pasangan "name"/"value" berurutan
+        printf '%s' "$out" | tr -d '\n' | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]*"[[:space:]]*,[[:space:]]*"value"[[:space:]]*:[[:space:]]*[0-9]+' \
+            | sed -E 's/"name"[[:space:]]*:[[:space:]]*"([^"]*)".*"value"[[:space:]]*:[[:space:]]*([0-9]+)/\1|\2/'
+        return 0
+    fi
     printf '%s\n' "$out" | awk '
         /name: / { n=$0; sub(/.*name: "/,"",n); sub(/".*/,"",n) }
         /value: / { v=$0; sub(/.*value: /,"",v); sub(/[^0-9].*/,"",v); if (n!="") print n "|" v; n="" }'
+}
+
+# Stats Xray versi baru mengeluarkan JSON ({"stat":[{"name":...,"value":...}]}),
+# versi lama mengeluarkan teks protobuf. Normalisasi ke baris "name|value".
+stats_lines() {  # stats_lines [pattern] -> "name|value" per baris
+    local out
+    out="$(stats_raw "$@")" || return 1
+    printf '%s\n' "$out"
 }
 
 user_traffic() {  # user_traffic USER -> "uplink|downlink" (byte)
@@ -573,17 +647,27 @@ stats_reset() {  # stats_reset [pattern]
     "$xb" api statsquery --server=127.0.0.1:10085 -pattern "${1:-}" -reset >/dev/null 2>&1
 }
 
+# File konfigurasi nginx yang BENAR-BENAR dibaca: sites-enabled bila ada,
+# selain itu sites-available. Menulis ke file yang tidak dimuat = perubahan hilang.
+nginx_site_conf() {
+    local en="$NB/etc/nginx/sites-enabled/netmedia.conf"
+    local av="$NB/etc/nginx/sites-available/netmedia.conf"
+    if [[ -e "$en" || -L "$en" ]]; then echo "$en"; else echo "$av"; fi
+}
+
 reload_nginx() {
-    local conf="$NB/etc/nginx/sites-available/netmedia.conf"
-    bash "$CODE_DIR/lib/gen-nginx.sh" > "$conf.tmp" 2>/dev/null || { msg_err "generate nginx gagal"; return 1; }
+    local conf; conf="$(nginx_site_conf)"
+    # temp di luar sites-enabled: file *.conf di sana ikut dimuat nginx
+    local tmp; tmp="$(mktemp "${TMPDIR:-/tmp}/netmedia-nginx.XXXXXX")"
+    bash "$CODE_DIR/lib/gen-nginx.sh" > "$tmp" 2>/dev/null || { rm -f "$tmp"; msg_err "generate nginx gagal"; return 1; }
     if "$(nginx_bin)" -t -c "$NB/etc/nginx/nginx.conf" >/dev/null 2>&1; then
-        mv "$conf.tmp" "$conf"
+        mv "$tmp" "$conf"
         if have_systemd; then systemctl reload nginx 2>/dev/null || systemctl restart nginx 2>/dev/null || true
         else "$(nginx_bin)" -s reload 2>/dev/null || true; fi
         log "nginx di-reload"
         return 0
     fi
-    mv "$conf.tmp" "$conf"
+    mv "$tmp" "$conf"
     msg_err "nginx -t gagal, cek $conf"
     return 1
 }

@@ -62,6 +62,7 @@ menu_main() {
     echo -e "  ${WHITE}[13]${NC} Ubah password lisensi panel"
     echo -e "  ${WHITE}[14]${NC} Uninstall panel"
     echo -e "  ${WHITE}[15]${NC} Generate ulang halaman subscription"
+    echo -e "  ${WHITE}[16]${NC} Generate ulang halaman server status"
     echo -e "  ${WHITE}[0]${NC} Keluar"
     echo
     read -rp "  Pilih: " choice
@@ -86,6 +87,9 @@ menu_main() {
             else
                 msg_err "Halaman subscription tidak aktif di env (SUBPAGE=y untuk mengaktifkan)."
             fi
+            pause ;;
+        16) show_header
+            bash "$CODE_DIR/lib/gen-status.sh" && msg_ok "Halaman status ditulis: $PANEL_DIR/status.html" || msg_err "Gagal generate halaman status."
             pause ;;
         0) exit 0 ;;
         *) menu_main ;;
@@ -112,11 +116,24 @@ menu_add() {
     read -rp " Expiry (hari, 0 = tanpa expiry): " days
     days="$(as_int "${days:-0}")"
     exp="$(expiry_from_days "$days")"
-    echo -e " Pilih protokol (bisa banyak dipisah koma): 1) vless  2) vmess  3) trojan"
-    read -rp " (default: vless,vmess,trojan): " protos
-    protos="${protos:-vless,vmess,trojan}"
-    protos=$(echo "$protos" | tr ',' '\n' | sed -e 's/ //g' -e 's/^1$/vless/' -e 's/^2$/vmess/' -e 's/^3$/trojan/' | grep -v '^$' | tr '\n' ',' | sed 's/,$//')
-    [[ -z "$protos" ]] && protos="vless,vmess,trojan"
+    echo -e " Pilih akses akun:"
+    echo -e "   ${WHITE}[1]${NC} Semua akses (SSH, OVPN, ZVPN, VLESS, VMESS, TROJAN)  ${GREEN:-}<== default"
+    echo -e "   ${WHITE}[2]${NC} Pilih manual (per layanan)"
+    read -rp " Pilih [1/2] (default 1): " akses
+    akses="${akses:-1}"
+    if [[ "$akses" == "2" ]]; then
+        echo -e " Pilih layanan (bisa banyak, pisah koma):"
+        echo -e "   1) SSH   2) OVPN   3) ZVPN   4) VLESS   5) VMESS   6) TROJAN"
+        read -rp " (default: 1,2,3,4,5,6): " pilihan
+        pilihan="${pilihan:-1,2,3,4,5,6}"
+        protos="$(echo "$pilihan" | tr ',' '\n' | sed -e 's/ //g' \
+            -e 's/^1$/ssh/' -e 's/^2$/ovpn/' -e 's/^3$/zvpn/' \
+            -e 's/^4$/vless/' -e 's/^5$/vmess/' -e 's/^6$/trojan/' \
+            | grep -v '^$' | tr '\n' ',' | sed 's/,$//')"
+        [[ -z "$protos" ]] && protos="all"
+    else
+        protos="all"
+    fi
     uuid=$(uuid_gen)
     user_add "$uname" "$uuid" "$pass" "$exp" "$protos"
     if ! bash "$CODE_DIR/scripts/add-ssh-user.sh" "$uname" "$pass" "$days" >/dev/null 2>&1; then
@@ -124,7 +141,7 @@ menu_add() {
     fi
     reload_xray && msg_ok "User $uname ditambah." || msg_err "User ditambah tapi reload Xray gagal."
     if declare -F sub_enabled >/dev/null && sub_enabled; then
-        sub_write_one "$uname" >/dev/null 2>&1 && echo -e " ${GREEN:-}Subscription:${NC:-} $(sub_base_url)/$uname"
+        sub_write_one "$uname" >/dev/null 2>&1 && echo -e " ${GREEN:-}Subscription:${NC:-} $(declare -F sub_url >/dev/null && sub_url "$uname" || echo "$(sub_base_url)/$uname")"
     fi
     if tg_enabled; then
         tg_send "👤 User baru: <b>$uname</b>
@@ -169,7 +186,7 @@ menu_list() {
         while IFS='|' read -r u uuid pass exp proto; do
             [[ -z "$u" ]] && continue
             if is_expired "$exp"; then status="EXPIRED"; else status="aktif"; fi
-            printf "  %-14s %-38s %-12s %-8s %s\n" "$u" "$uuid" "$(fmt_exp "$exp")" "$status" "$proto"
+            printf "  %-14s %-38s %-12s %-8s %s\n" "$u" "$uuid" "$(fmt_exp "$exp")" "$status" "$(proto_label "$proto")"
         done < "$USER_DB"
     fi
     pause
@@ -501,8 +518,10 @@ menu_services() {
     echo " Bot      : $(svc status bot)"
     echo " Cloudflare Tunnel : $(cf_tunnel_status)"
     if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then
-        echo " SlowDNS dnstt  : $(slowdns_svc_action status dnstt 2>/dev/null)"
-        echo " SlowDNS ePro   : $(slowdns_svc_action status slowdns 2>/dev/null)"
+        echo " SlowDNS dnstt  : $(slowdns_svc_action status dnstt 2>/dev/null)  (UDP $(slowdns_port_dnstt))"
+        echo " SlowDNS hc     : $(slowdns_svc_action status hc 2>/dev/null)  (UDP $(slowdns_port_hc))"
+        declare -F dnsdist_enabled >/dev/null && dnsdist_enabled && \
+            echo " DNSDist        : $(systemctl is-active dnsdist 2>/dev/null || echo inactive)  (UDP/TCP 53)"
     fi
     if declare -F udpgw_enabled >/dev/null && udpgw_enabled; then
         echo " BadVPN udpgw   : $(tunnel_svc_action status udpgw 2>/dev/null)  (UDP custom: $(udpgw_ports))"
@@ -525,7 +544,7 @@ menu_services() {
     echo -e "  ${WHITE}[6]${NC} Stop semua"
     echo -e "  ${WHITE}[7]${NC} Start semua"
     if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then
-        echo -e "  ${WHITE}[8]${NC} Restart SlowDNS (dnstt + ePro)"
+        echo -e "  ${WHITE}[8]${NC} Restart SlowDNS (dnstt + hc)"
         echo -e "  ${WHITE}[9]${NC} Info koneksi SlowDNS"
         echo -e "  ${WHITE}[10]${NC} Ganti upstream SlowDNS"
     fi
@@ -554,18 +573,18 @@ menu_services() {
            if declare -F zivpn_enabled >/dev/null && zivpn_enabled; then echo "zivpn: $(zivpn_svc_action start 2>&1)"; fi ;;
         8) if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then
                echo "dnstt  : $(slowdns_svc_action restart dnstt 2>&1)"
-               echo "ePro   : $(slowdns_svc_action restart slowdns 2>&1)"
+               echo "hc     : $(slowdns_svc_action restart hc 2>&1)"
            else msg_err "SlowDNS tidak aktif di env."; fi ;;
         9) if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then slowdns_info; else msg_err "SlowDNS tidak aktif di env."; fi ;;
         10) if declare -F slowdns_enabled >/dev/null && slowdns_enabled; then
                 local tgt name
                 echo " Upstream saat ini:"
                 echo "   dnstt : $(get_env SLOWDNS_UP 127.0.0.1:22)"
-                echo "   ePro  : $(get_env SLOWDNS_UP2 "$(get_env SLOWDNS_UP 127.0.0.1:22)")"
-                read -rp "  Ganti [1] dnstt / [2] ePro / Enter batal: " tgt
+                echo "   hc    : $(get_env SLOWDNS_UP2 "$(get_env SLOWDNS_UP 127.0.0.1:22)")"
+                read -rp "  Ganti [1] dnstt / [2] hc / Enter batal: " tgt
                 case "$tgt" in
                     1) read -rp "  Upstream dnstt baru (host:port): " name; slowdns_upstream_set dnstt "$name" ;;
-                    2) read -rp "  Upstream ePro baru (host:port): " name; slowdns_upstream_set slowdns "$name" ;;
+                    2) read -rp "  Upstream hc baru (host:port): " name; slowdns_upstream_set hc "$name" ;;
                     *) : ;;
                 esac
            else msg_err "SlowDNS tidak aktif di env."; fi ;;

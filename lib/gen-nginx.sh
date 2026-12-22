@@ -16,8 +16,10 @@ DOMAIN="$(get_env DOMAIN xray.local)"
 PORT_TLS="$(get_env PORT_TLS 443)"
 PORT_NONTLS="$(get_env PORT_NONTLS 80)"
 # Port alternatif (dipisah spasi). Kosongkan untuk mematikan.
-PORT_ALT_TLS="$(get_env PORT_ALT_TLS "8443 8880")"
-PORT_ALT_NTLS="$(get_env PORT_ALT_NTLS "2082 2083 3128")"
+# Default mengikuti standar Dudul/Dev Tomato (kompatibel Tomato Tunnel & HTTP Custom):
+#   TLS : 443, 8443      HTTP: 80, 2086, 8080, 8880
+PORT_ALT_TLS="$(get_env PORT_ALT_TLS "8443")"
+PORT_ALT_NTLS="$(get_env PORT_ALT_NTLS "2086 8080 8880")"
 PORT_DB="$(get_env PORT_DB 143)"
 SSH_WS_PATH="$(get_env SSH_WS_PATH /ssh)"
 TLS_MODE="$(get_env TLS_MODE 3)"
@@ -142,10 +144,15 @@ emit_server() {  # emit_server tls|nontls
     printf '    client_max_body_size 0;\n'
     printf '    access_log off;\n'
     printf '\n'
-    printf '    location = / { return 200 "NETMEDIA PanelXray OK\\n"; add_header Content-Type text/plain; }\n'
+    printf '    location = / { return 302 /sub/; }\n'
     printf '    location = /health { return 200 "ok\\n"; add_header Content-Type text/plain; }\n'
+    # Halaman server status (statis, ditulis lib/gen-status.sh; refresh via cron)
+    printf '    location = /status { root %s; default_type text/html; try_files /status.html =404; }\n' "$PANEL_DIR"
     if [[ "$(get_env SUBPAGE n)" == "y" ]]; then
         # /sub/USER -> USER.html (root = PANEL_DIR) ; /sub/USER.ovpn -> unduhan
+        # /sub?id=USER -> redirect ke /sub/USER (format link siap-bagikan)
+        printf '    location = /sub { if ($arg_id) { return 302 /sub/$arg_id; } return 404; }\n'
+        printf '    location = /sub/ { if ($arg_id) { return 302 /sub/$arg_id; } root %s; try_files /sub/index.html =404; }\n' "$PANEL_DIR"
         printf '    location /sub/ { root %s; default_type text/html; try_files $uri $uri.html =404; }\n' "$PANEL_DIR"
         printf '    location ~ ^/sub/[A-Za-z0-9_.-]+\\.ovpn$ { root %s; default_type application/x-openvpn-profile; add_header Content-Disposition "attachment"; }\n' "$PANEL_DIR"
     fi

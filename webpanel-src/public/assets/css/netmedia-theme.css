@@ -1,0 +1,588 @@
+/* ==========================================================
+   NETMEDIA Panel Multi-Theme System
+   Attributes on <html>:
+     - data-bs-theme="light | dark"
+     - data-nm-palette="crimson | wisteria | obsidian"
+   CSS variable:
+     - --nm-wp-blur: 0px | 6px | 10px | 16px
+   ========================================================== */
+
+:root {
+    --nm-bg-image: url('../img/panel-bg.jpg');
+    --nm-wp-blur: 10px;
+    --nm-wp-sat: 1.05;
+    --nm-wp-bright: 1;
+    --nm-radius-card: 16px;
+    --nm-radius-btn: 10px;
+    --nm-card-blur: blur(14px);
+    --nm-heading-bg: rgba(255, 255, 255, 0.72);
+    --nm-heading-shadow: none;
+    --nm-border: rgba(190, 18, 60, 0.16);
+    --nm-shadow: 0 6px 20px rgba(0, 0, 0, 0.08);
+    --nm-hover-shadow: 0 10px 26px rgba(190, 18, 60, 0.18);
+}
+
+/* ---------- 1. CRIMSON ECLIPSE (Default) ---------- */
+:root,
+[data-nm-palette="crimson"][data-bs-theme="light"] {
+    --nm-accent: #be123c;
+    --nm-accent-hover: #e11d48;
+    --nm-accent-deep: #881337;
+    --nm-accent-soft: rgba(190, 18, 60, 0.10);
+    --nm-hero-gradient: linear-gradient(135deg, #be123c 0%, #e11d48 58%, #7e22ce 100%);
+    --nm-card-alpha: rgba(255, 255, 255, 0.84);
+    --nm-navbar-alpha: rgba(255, 255, 255, 0.88);
+    --nm-sidebar-alpha: rgba(255, 249, 250, 0.92);
+    --nm-wallet-bg: linear-gradient(135deg, #fff1f2 0%, #ffffff 100%);
+    --nm-overlay: linear-gradient(135deg, rgba(255, 245, 247, 0.84) 0%, rgba(252, 232, 238, 0.74) 55%, rgba(248, 241, 246, 0.88) 100%);
+    --nm-border: rgba(190, 18, 60, 0.16);
+    --nm-text: #1f1219;
+    --nm-muted: #6e5662;
+    --nm-heading-bg: rgba(255, 255, 255, 0.72);
+    --nm-heading-shadow: none;
+    --nm-wp-sat: 1.1;
+    --nm-wp-bright: 1;
+    --nm-radius-card: 16px;
+}
+
+[data-nm-palette="crimson"][data-bs-theme="dark"],
+:root:not([data-nm-palette])[data-bs-theme="dark"] {
+    --nm-accent: #e11d48;
+    --nm-accent-hover: #f43f5e;
+    --nm-accent-deep: #9f1239;
+    --nm-accent-soft: rgba(244, 63, 94, 0.16);
+    --nm-hero-gradient: linear-gradient(135deg, #881337 0%, #be123c 55%, #4c1d95 100%);
+    --nm-card-alpha: rgba(28, 18, 32, 0.76);
+    --nm-navbar-alpha: rgba(18, 12, 24, 0.86);
+    --nm-sidebar-alpha: rgba(14, 10, 20, 0.90);
+    --nm-wallet-bg: rgba(42, 18, 34, 0.82);
+    --nm-overlay: linear-gradient(135deg, rgba(11, 9, 18, 0.84) 0%, rgba(45, 10, 24, 0.72) 55%, rgba(11, 9, 18, 0.88) 100%);
+    --nm-border: rgba(244, 63, 94, 0.24);
+    --nm-text: #fff1f2;
+    --nm-muted: #c9b2bc;
+    --nm-heading-bg: transparent;
+    --nm-heading-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+    --nm-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+    --nm-hover-shadow: 0 10px 28px rgba(225, 29, 72, 0.28);
+}
+
+/* ---------- 2. WISTERIA BUTTERFLY ---------- */
+[data-nm-palette="wisteria"][data-bs-theme="light"] {
+    --nm-accent: #9333ea;
+    --nm-accent-hover: #7e22ce;
+    --nm-accent-deep: #581c87;
+    --nm-accent-soft: rgba(147, 51, 234, 0.10);
+    --nm-hero-gradient: linear-gradient(120deg, #7e22ce 0%, #a855f7 55%, #db2777 100%);
+    --nm-card-alpha: rgba(255, 255, 255, 0.90);
+    --nm-navbar-alpha: rgba(255, 255, 255, 0.92);
+    --nm-sidebar-alpha: #faf8ff;
+    --nm-wallet-bg: linear-gradient(135deg, #f5f3ff 0%, #fdf2f8 100%);
+    --nm-overlay: linear-gradient(160deg, rgba(248, 245, 255, 0.88) 0%, rgba(253, 242, 248, 0.82) 60%, rgba(245, 243, 255, 0.90) 100%);
+    --nm-border: rgba(147, 51, 234, 0.15);
+    --nm-text: #1e162e;
+    --nm-muted: #695a82;
+    --nm-heading-bg: rgba(255, 255, 255, 0.72);
+    --nm-heading-shadow: none;
+    --nm-wp-sat: 0.85;
+    --nm-wp-bright: 0.96;
+    --nm-radius-card: 20px;
+}
+
+[data-nm-palette="wisteria"][data-bs-theme="dark"] {
+    --nm-accent: #a855f7;
+    --nm-accent-hover: #c084fc;
+    --nm-accent-deep: #7e22ce;
+    --nm-accent-soft: rgba(168, 85, 247, 0.16);
+    --nm-hero-gradient: linear-gradient(120deg, #581c87 0%, #9333ea 55%, #be185d 100%);
+    --nm-card-alpha: rgba(30, 24, 48, 0.80);
+    --nm-navbar-alpha: rgba(21, 16, 36, 0.90);
+    --nm-sidebar-alpha: #130f21;
+    --nm-wallet-bg: linear-gradient(135deg, #271b42 0%, #361c3b 100%);
+    --nm-overlay: linear-gradient(160deg, rgba(16, 12, 28, 0.86) 0%, rgba(36, 20, 48, 0.78) 55%, rgba(20, 12, 24, 0.88) 100%);
+    --nm-border: rgba(192, 132, 252, 0.22);
+    --nm-text: #f5f3ff;
+    --nm-muted: #beb3d6;
+    --nm-heading-bg: transparent;
+    --nm-heading-shadow: 0 2px 10px rgba(0, 0, 0, 0.50);
+    --nm-wp-sat: 0.85;
+    --nm-wp-bright: 0.96;
+    --nm-radius-card: 20px;
+    --nm-shadow: 0 6px 24px rgba(10, 6, 20, 0.35);
+    --nm-hover-shadow: 0 10px 26px rgba(168, 85, 247, 0.24);
+}
+
+/* ---------- 3. OBSIDIAN MIST & CORAL ---------- */
+[data-nm-palette="obsidian"][data-bs-theme="light"] {
+    --nm-accent: #e11d48;
+    --nm-accent-hover: #be123c;
+    --nm-accent-deep: #9f1239;
+    --nm-accent-soft: #fff1f2;
+    --nm-hero-gradient: linear-gradient(135deg, #1e293b 0%, #334155 58%, #9f1239 100%);
+    --nm-card-alpha: #ffffff;
+    --nm-navbar-alpha: rgba(255, 255, 255, 0.94);
+    --nm-sidebar-alpha: #ffffff;
+    --nm-wallet-bg: #f8fafc;
+    --nm-overlay: linear-gradient(135deg, rgba(241, 245, 249, 0.90) 0%, rgba(248, 250, 252, 0.86) 60%, rgba(254, 242, 242, 0.88) 100%);
+    --nm-border: #e2e8f0;
+    --nm-text: #0f172a;
+    --nm-muted: #475569;
+    --nm-heading-bg: rgba(255, 255, 255, 0.78);
+    --nm-heading-shadow: none;
+    --nm-wp-sat: 0.9;
+    --nm-wp-bright: 0.92;
+    --nm-radius-card: 12px;
+}
+
+[data-nm-palette="obsidian"][data-bs-theme="dark"] {
+    --nm-accent: #f43f5e;
+    --nm-accent-hover: #fb7185;
+    --nm-accent-deep: #be123c;
+    --nm-accent-soft: rgba(244, 63, 94, 0.14);
+    --nm-hero-gradient: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #4c0519 100%);
+    --nm-card-alpha: rgba(17, 24, 39, 0.86);
+    --nm-navbar-alpha: rgba(11, 17, 32, 0.92);
+    --nm-sidebar-alpha: #0b1120;
+    --nm-wallet-bg: #162033;
+    --nm-overlay: linear-gradient(135deg, rgba(9, 13, 22, 0.88) 0%, rgba(15, 23, 38, 0.82) 50%, rgba(30, 12, 20, 0.86) 100%);
+    --nm-border: rgba(148, 163, 184, 0.18);
+    --nm-text: #f8fafc;
+    --nm-muted: #94a3b8;
+    --nm-heading-bg: transparent;
+    --nm-heading-shadow: 0 2px 10px rgba(0, 0, 0, 0.50);
+    --nm-wp-sat: 0.9;
+    --nm-wp-bright: 0.9;
+    --nm-radius-card: 12px;
+    --nm-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+    --nm-hover-shadow: 0 6px 20px rgba(244, 63, 94, 0.20);
+}
+
+/* Sinkronisasi ke variabel Bootstrap & student-app.css */
+[data-bs-theme] {
+    --primary-color: var(--nm-accent);
+    --primary-light: var(--nm-accent-hover);
+    --accent-color: var(--nm-accent-hover);
+    --bs-primary: var(--nm-accent);
+    --bs-body-color: var(--nm-text);
+    --bs-secondary-color: var(--nm-muted);
+    --bs-border-color: var(--nm-border);
+}
+
+/* Wallpaper Backdrop + Dinamis Blur */
+body::before {
+    content: "";
+    position: fixed;
+    inset: -32px;
+    background-image: var(--nm-bg-image);
+    background-size: cover;
+    background-position: center;
+    filter: blur(var(--nm-wp-blur)) saturate(var(--nm-wp-sat)) brightness(var(--nm-wp-bright));
+    transform: scale(1.04);
+    z-index: -2;
+    pointer-events: none;
+    transition: filter 0.25s ease;
+}
+
+body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background: var(--nm-overlay);
+    z-index: -1;
+    pointer-events: none;
+    transition: background 0.25s ease;
+}
+
+body {
+    background: transparent !important;
+    color: var(--nm-text);
+    min-height: 100vh;
+}
+
+/* Surfaces */
+.navbar {
+    background: var(--nm-navbar-alpha) !important;
+    border-color: var(--nm-border) !important;
+    backdrop-filter: var(--nm-card-blur);
+    -webkit-backdrop-filter: var(--nm-card-blur);
+}
+
+.sidebar {
+    background: var(--nm-sidebar-alpha) !important;
+    border-right: 1px solid var(--nm-border);
+    backdrop-filter: var(--nm-card-blur);
+    -webkit-backdrop-filter: var(--nm-card-blur);
+}
+
+.main-content,
+.main-background {
+    background: transparent !important;
+}
+
+.card,
+.nm-action-card {
+    background: var(--nm-card-alpha) !important;
+    border: 1px solid var(--nm-border) !important;
+    border-radius: var(--nm-radius-card) !important;
+    color: var(--nm-text) !important;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: var(--nm-shadow) !important;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.25s ease;
+}
+
+.lift-hover:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--nm-hover-shadow) !important;
+}
+
+.card-header {
+    background: transparent !important;
+    border-color: var(--nm-border) !important;
+}
+
+/* Hero Banner & Section Heading */
+.nm-hero-banner {
+    background: var(--nm-hero-gradient) !important;
+    border-radius: var(--nm-radius-card) !important;
+}
+
+.nm-section-heading {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 14px;
+    border-radius: 10px;
+    background: var(--nm-heading-bg);
+    color: var(--nm-text);
+    text-shadow: var(--nm-heading-shadow);
+}
+
+/* Sidebar Wallet Card */
+.nm-wallet-card {
+    background: var(--nm-wallet-bg) !important;
+    border: 1px solid var(--nm-border) !important;
+    border-radius: calc(var(--nm-radius-card) - 2px);
+    color: var(--nm-text);
+}
+
+[data-nm-palette="obsidian"] .nm-wallet-card {
+    border-left: 3px solid var(--nm-accent) !important;
+}
+
+/* Menu Items */
+.menu-item.active,
+.menu-item:hover {
+    color: var(--nm-accent) !important;
+    background: var(--nm-accent-soft) !important;
+    border-left: 3px solid var(--nm-accent);
+}
+
+.sidebar-header .user-info,
+.sidebar-header .user-info .fw-bold {
+    color: var(--nm-text) !important;
+}
+
+/* Buttons & Shortcuts */
+.nm-brand-logo {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    object-fit: contain;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+.nm-brand-text .nm-brand-accent,
+.text-primary {
+    color: var(--nm-accent) !important;
+}
+
+.nm-theme-btn {
+    border: 1px solid var(--nm-border);
+    background: var(--nm-card-alpha);
+    color: var(--nm-text);
+    border-radius: 10px;
+    width: 36px;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s ease;
+}
+
+.nm-theme-btn:hover {
+    color: var(--nm-accent);
+    border-color: var(--nm-accent);
+}
+
+.nm-theme-menu {
+    background: var(--nm-navbar-alpha);
+    border: 1px solid var(--nm-border);
+    backdrop-filter: blur(14px);
+    border-radius: 12px;
+    padding: 6px;
+    min-width: 190px;
+}
+
+.nm-theme-menu .dropdown-item {
+    border-radius: 8px;
+    color: var(--nm-text);
+    font-size: 0.9rem;
+    padding: 7px 10px;
+}
+
+.nm-theme-menu .dropdown-item:hover {
+    background: var(--nm-accent-soft);
+    color: var(--nm-accent);
+}
+
+.nm-theme-menu .dropdown-item.active {
+    background: var(--nm-accent);
+    color: #fff;
+}
+
+.nm-swatch {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.btn-primary {
+    background: var(--nm-accent) !important;
+    border-color: var(--nm-accent) !important;
+    color: #fff !important;
+}
+
+.btn-primary:hover {
+    background: var(--nm-accent-hover) !important;
+    border-color: var(--nm-accent-hover) !important;
+}
+
+/* Override Bootstrap Modal & SweetAlert2 agar ikut tema */
+.modal-content,
+.swal2-popup {
+    background: var(--nm-card-alpha) !important;
+    border: 1px solid var(--nm-border) !important;
+    color: var(--nm-text) !important;
+    backdrop-filter: blur(16px);
+}
+
+.modal-title,
+.swal2-title {
+    color: var(--nm-text) !important;
+}
+
+.modal-body,
+.modal-body label,
+.swal2-html-container {
+    color: var(--nm-muted) !important;
+}
+
+.modal-content .btn-light,
+.modal-content .btn-secondary,
+.swal2-cancel {
+    background: var(--nm-accent-soft) !important;
+    color: var(--nm-text) !important;
+    border: 1px solid var(--nm-border) !important;
+}
+
+[data-bs-theme="dark"] .btn-close {
+    filter: invert(1) grayscale(100%) brightness(180%);
+}
+
+/* Mobile table cards */
+@media (max-width: 768px) {
+    .account-row {
+        background: var(--nm-card-alpha) !important;
+        border: 1px solid var(--nm-border) !important;
+        color: var(--nm-text) !important;
+    }
+
+    .account-row td::before {
+        color: var(--nm-muted) !important;
+    }
+}
+
+/* ==========================================================
+   Kompatibilitas student-app.css
+   student-app.css memakai !important pada .card/.card-header
+   (termasuk background-color) dan mengunci warna teks sidebar.
+   Dimuat setelahnya = menang.
+   ========================================================== */
+.card {
+    background-color: var(--nm-card-alpha) !important;
+    border: 1px solid var(--nm-border) !important;
+    box-shadow: var(--nm-shadow) !important;
+}
+
+.card-header {
+    background-color: transparent !important;
+    border-bottom: 1px solid var(--nm-border) !important;
+}
+
+.sidebar-header .user-info {
+    color: var(--nm-text) !important;
+}
+
+.sidebar-header .user-info .text-muted,
+.sidebar-header .user-info .small {
+    color: var(--nm-muted) !important;
+}
+
+/* ==========================================================
+   Hero Banner, Stat Sizing & Mobile Responsive Fixes
+   ========================================================== */
+
+html,
+body {
+    overflow-x: hidden;
+    max-width: 100%;
+}
+
+.nm-hero-title {
+    font-size: clamp(1.25rem, 2.5vw, 1.85rem);
+    line-height: 1.2;
+}
+
+.nm-hero-meta {
+    font-size: 0.8rem;
+}
+
+.nm-stat-number {
+    font-size: clamp(1.5rem, 3vw, 2.25rem);
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+
+.nm-stat-label {
+    font-size: 0.72rem;
+    letter-spacing: 0.04em;
+    margin-top: 4px;
+}
+
+.nm-stat-icon {
+    width: 46px;
+    height: 46px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.25rem;
+}
+
+/* Mencegah teks/UUID panjang memicu scroll horizontal di tabel/kartu */
+.card,
+.account-row td,
+.font-monospace {
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+
+/* Mobile & Tablet (<= 768px) */
+@media (max-width: 768px) {
+    .main-content {
+        margin-left: 0 !important;
+        width: 100% !important;
+        padding-top: 62px !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
+        overflow-x: hidden;
+    }
+
+    /* Sidebar jadi drawer yang bersih & bisa di-scroll */
+    .sidebar {
+        position: fixed !important;
+        top: 56px !important;
+        left: 0;
+        height: calc(100dvh - 56px) !important;
+        width: min(270px, 82vw) !important;
+        z-index: 1040 !important;
+        overflow-y: auto;
+        transform: translateX(-100%);
+        transition: transform 0.25s ease !important;
+    }
+
+    .sidebar.active {
+        transform: translateX(0) !important;
+    }
+
+    .sidebar-overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.55);
+        z-index: 1035;
+        display: none;
+    }
+
+    .sidebar-overlay.active {
+        display: block;
+    }
+
+    /* Navbar ringkas */
+    .navbar {
+        height: 56px;
+    }
+
+    .nm-brand-logo {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+    }
+
+    .nm-brand-text {
+        font-size: 0.9rem;
+        white-space: nowrap;
+    }
+
+    .nm-theme-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: 8px;
+        font-size: 0.85rem;
+    }
+
+    .nm-theme-menu {
+        max-width: calc(100vw - 24px);
+    }
+
+    /* Stat card compact di HP (2x2) */
+    .nm-stat-icon {
+        width: 36px;
+        height: 36px;
+        font-size: 1rem;
+    }
+
+    .nm-stat-label {
+        font-size: 0.65rem;
+    }
+
+    /* Tombol aksi pada baris tabel mobile */
+    .account-row td:last-child {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        justify-content: center;
+    }
+
+    .account-row td:last-child .btn {
+        flex: 1 1 auto;
+        min-width: 90px;
+    }
+}
+
+/* Layar HP sangat kecil (<= 400px) */
+@media (max-width: 400px) {
+    .nm-brand-text {
+        font-size: 0.8rem;
+    }
+
+    .nm-theme-btn {
+        width: 30px;
+        height: 30px;
+    }
+
+    .nm-stat-icon {
+        width: 32px;
+        height: 32px;
+        font-size: 0.9rem;
+    }
+}

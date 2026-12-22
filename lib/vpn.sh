@@ -32,6 +32,27 @@ zivpn_enabled() { [[ "$(get_env ZIVPN n)" == "y" ]]; }
 
 ovpn_ports() { echo "$(get_env OVPN_PORTS "$OVPN_PORTS_DEFAULT")"; }
 
+# Subset port dengan protokol tertentu (dipakai panel & status).
+ovpn_ports_by_proto() {  # ovpn_ports_by_proto tcp|udp
+    local want="$1" p out=""
+    for p in $(ovpn_ports); do
+        [[ "$(ovpn_proto_for "$p")" == "$want" ]] && out="$out $p"
+    done
+    echo "${out# }"
+}
+ovpn_ports_udp() { ovpn_ports_by_proto udp; }
+
+# Protokol per port OpenVPN. Standar Tomato/Dudul: TCP 1194, UDP 2200.
+# OVPN_PROTO_PORTS = daftar "port:proto" yang menang atas default.
+ovpn_proto_for() {  # ovpn_proto_for PORT -> tcp|udp
+    local p="$1" pair override
+    override="$(get_env OVPN_PROTO_PORTS "1194:tcp 2200:udp")"
+    for pair in $override; do
+        [[ "${pair%%:*}" == "$p" ]] && { echo "${pair##*:}"; return 0; }
+    done
+    echo "tcp"
+}
+
 zivpn_port() { echo "$(get_env ZIVPN_PORT "$ZIVPN_PORT_DEFAULT")"; }
 
 # ---------- arsitektur ----------
@@ -119,7 +140,7 @@ ovpn_write_config() {
     local p listen_lines=""
     for p in $(ovpn_ports); do
         listen_lines+="port ${p}
-proto tcp
+proto $(ovpn_proto_for "$p")
 "
     done
     # satu blok per port: openvpn hanya menerima satu 'port' per instance,
@@ -128,9 +149,9 @@ proto tcp
     for port in $(ovpn_ports); do
         local cfg="$OVPN_DIR/server-${port}.conf"
         cat > "$cfg" <<EOF
-# NETMEDIA OpenVPN TCP ${port}
+# NETMEDIA OpenVPN $(ovpn_proto_for "$port") ${port}
 port ${port}
-proto tcp
+proto $(ovpn_proto_for "$port")
 dev tun
 dev-type tun
 topology subnet

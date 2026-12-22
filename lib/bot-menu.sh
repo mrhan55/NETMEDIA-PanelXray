@@ -39,15 +39,18 @@ kb_out() {
 }
 
 # ---------- Pustaka keyboard ----------
-kb_bugs() {  # kb_bugs PREFIX BACK_CB  -> tombol tiap bug + polos + kembali
-    local prefix="$1" back="$2" id name typ host bspec r
+kb_bugs() {  # kb_bugs PREFIX BACK_CB  -> tombol tiap bug (label = host/URL) + polos + kembali
+    local prefix="$1" back="$2" id name typ host bspec r label
     bugs_init
     kb_new
     r=""
-    r+="$(kb_btn "0 config polos" "${prefix}0"),"
+    r+="$(kb_btn "0 · Tanpa bug" "${prefix}0"),"
     while IFS='|' read -r id name typ host _ _ _ _ _ bspec; do
         [[ -z "$id" ]] && continue
-        r+="$(kb_btn "$name" "${prefix}${id}"),"
+        # Bug tidak punya nama pasti: tampilkan host/URL-nya (+ tipe singkat).
+        label="${host:-$name} [${typ}]"
+        # Telegram membatasi 64 byte callback data; label boleh panjang, data pakai id.
+        r+="$(kb_btn "$label" "${prefix}${id}"),"
     done < "$BUG_DB"
     r+="$(kb_btn "⬅️ Kembali" "$back")"
     IFS=, read -ra _PARTS <<< "$r"
@@ -87,10 +90,11 @@ kb_users() {  # kb_users PREFIX PAGE NAV_CB BACK_CB [PER_PAGE]
 
 # ---------- Teks menu ----------
 bot_text_main() {
-    printf '%s\n' "<b>NETMEDIA PanelXray</b>" "Pilih menu di bawah, atau ketik /help."
+    printf '%s\n' "<b>NETMEDIA PanelXray</b>" "Pilih menu:"
 }
 reply_main() {
-    printf '%s' '{"keyboard":[["👤 User","🐛 Generate"],["📊 Status","💾 Backup"],["📈 Trafik"]],"resize_keyboard":true,"is_persistent":true}'
+    # is_persistent=false: user bisa menyembunyikan menu dan membukanya lagi (ikon keyboard).
+    printf '%s' '{"keyboard":[["👤 User","🐛 Generate"],["📊 Status","💾 Backup"],["📈 Trafik"]],"resize_keyboard":true,"is_persistent":false}'
 }
 bot_commands_json() {
     printf '%s' '{"commands":['
@@ -117,12 +121,56 @@ kb_main() {
     kb_out
 }
 
-bot_gen_links() {  # bot_gen_links USER BUGID  (0 = polos, kosong = aktif)
-    local u="$1" bid="${2:-}" args=()
-    if [[ "$bid" == "0" ]]; then args=(--bug "" --spec-brief)
-    elif [[ -n "$bid" ]]; then args=(--bug "$bid")
+# Ringkasan akun (dipakai semua tipe generate): Akun, Masa aktif, Kuota, Host, Subscription.
+bot_acct_head() {  # bot_acct_head USER -> HTML
+    local u="$1" line exp dom
+    line="$(user_get "$u")"
+    exp="$(printf '%s' "$line" | cut -d'|' -f4)"
+    dom="$(get_env DOMAIN xray.local)"
+    printf '<b>Akun</b>      : %s\n' "$(html_escape "$u")"
+    printf '<b>Masa aktif</b>: %s\n' "$(html_escape "$(fmt_exp "$exp")")"
+    printf '<b>Kuota/Dev</b>: %s\n' "$(html_escape "$(get_env DEVICE_LIMIT 'Tanpa batas')")"
+    printf '<b>Host</b>      : %s\n' "$(html_escape "$dom")"
+    if declare -F sub_enabled >/dev/null && sub_enabled; then
+        printf '<b>Subscription</b>: %s\n' "$(html_escape "$(sub_url "$u")")"
     fi
-    bash "$CODE_DIR/lib/gen-links.sh" "$u" "${args[@]+"${args[@]}"}" --raw 2>/dev/null
+}
+
+bot_gen_links() {  # bot_gen_links USER BUGID [PROTO]  (0 = polos, kosong = aktif)
+    local u="$1" bid="${2:-}" proto="${3:-}" args=() raw head
+    if [[ "$bid" == "0" ]]; then
+        args=(--bug "" --spec-brief)
+    elif [[ -n "$bid" ]]; then
+        args=(--bug "$bid")
+    fi
+    [[ -n "$proto" ]] && args+=(--proto "$proto")
+    raw="$(bash "$CODE_DIR/lib/gen-links.sh" "$u" "${args[@]+"${args[@]}"}" --raw 2>/dev/null)"
+    head="$(bot_acct_head "$u")"
+    if [[ "$proto" == "ssh" ]]; then
+        # Buang header "[SSH]" milik gen-links; kredensial SSH sudah ada di bawah.
+        raw="$(printf '%s\n' "$raw" | grep -vE '^----- \[SSH\] -----$')"
+    fi
+    printf '%s\n<pre>%s</pre>' "$head" "$(html_escape "$raw")"
+}
+
+# Info tipe bug (untuk judul hasil generate)
+bot_bug_info() {  # bot_bug_info BUGID -> "type|host"
+    local bid="$1" line
+    [[ "$bid" == "0" ]] && { echo "polos|-"; return 0; }
+    line="$(bug_get "$bid")"
+    [[ -z "$line" ]] && { echo "?|-"; return 0; }
+    IFS='|' read -r _ _ typ host _ <<< "$line"
+    echo "${typ}|${host}"
+}
+
+# Keyboard pilih tipe akun setelah bug dipilih (hemat chat: hanya satu pesan).
+kb_gen_types() {  # kb_gen_types USER BUGID [BACK_CB]
+    local u="$1" bid="$2" back="${3:-g}"
+    kb_new
+    kb_row "$(kb_btn "SSH" "gt:$bid:$u:ssh")" "$(kb_btn "Trojan" "gt:$bid:$u:trojan")"
+    kb_row "$(kb_btn "VMess" "gt:$bid:$u:vmess")" "$(kb_btn "VLESS" "gt:$bid:$u:vless")"
+    kb_row "$(kb_btn "⬅️ Kembali" "$back")"
+    kb_out
 }
 
 bot_status_text() {
@@ -199,30 +247,45 @@ bot_cb() {  # bot_cb CALLBACK_DATA -> isi CB_TEXT/CB_KB/CB_FILE
                 CB_TEXT="User $(html_escape "$u") tidak ada."
                 kb_new; kb_row "$(kb_btn "⬅️ Kembali" "ui:0")"; CB_KB="$(kb_out)"
             else
-                local line ex pt
-                line="$(user_get "$u")"
-                IFS='|' read -r _ _ _ ex pt <<< "$line"
-                local det; det="$(bash "$CODE_DIR/lib/gen-links.sh" "$u" --bug "" --detail --raw 2>/dev/null)"
-                CB_TEXT="<b>$(html_escape "$u")</b>$(printf '\n')Expiry: $(fmt_exp "$ex")$(printf '\n')Protokol: $(html_escape "$pt")$(printf '\n')<pre>$(html_escape "${det:--}")</pre>"
+                # Ringkas: ringkasan akun + pilih tipe (detail per tipe dipisah, bukan satu file).
+                CB_TEXT="$(bot_acct_head "$u")"
                 kb_new
-                kb_row "$(kb_btn "🔗 Generate config" "gb:$u")"
+                kb_row "$(kb_btn "SSH" "gt:0:$u:ssh")" "$(kb_btn "Trojan" "gt:0:$u:trojan")"
+                kb_row "$(kb_btn "VMess" "gt:0:$u:vmess")" "$(kb_btn "VLESS" "gt:0:$u:vless")"
+                kb_row "$(kb_btn "🐛 Generate pakai bug" "gb:$u")"
                 kb_row "$(kb_btn "🗑 Hapus user" "dx:$u")"
                 kb_row "$(kb_btn "⬅️ Kembali" "ui:0")"
                 CB_KB="$(kb_out)"
             fi ;;
         gb:*)
             u="${data#gb:}"
-            CB_TEXT="<b>Generate config: $(html_escape "$u")</b>$(printf '\n')Pilih bug:"
+            CB_TEXT="<b>Generate config: $(html_escape "$u")</b>"$'\n'"Pilih bug dulu (0 = tanpa bug):"
             CB_KB="$(kb_bugs "gx:$u:" "i:$u")" ;;
         gx:*:*)
+            # bug dipilih -> tanya tipe akun (SSH/Trojan/VMess/VLESS), jangan dump semua.
             u="${data#gx:}"; u="${u%%:*}"; bid="${data##*:}"
-            local links; links="$(bot_gen_links "$u" "$bid")"
+            local bi btyp bhost
+            bi="$(bot_bug_info "$bid")"; btyp="${bi%%|*}"; bhost="${bi##*|}"
+            CB_TEXT="<b>$(html_escape "$u")</b> · bug: <code>$(html_escape "$bhost")</code> [$(html_escape "$btyp")]"$'\n'"Pilih tipe akun yang mau di-generate:"
+            CB_KB="$(kb_gen_types "$u" "$bid" "g")" ;;
+        gt:*)
+            # gt:BUGID:USER:PROTO
+            local rest="${data#gt:}"
+            bid="${rest%%:*}"; rest="${rest#*:}"
+            u="${rest%%:*}"; local proto="${rest##*:}"
+            local links bi2 btyp2 bhost2 tlabel
+            links="$(bot_gen_links "$u" "$bid" "$proto")"
+            bi2="$(bot_bug_info "$bid")"; btyp2="${bi2%%|*}"; bhost2="${bi2##*|}"
+            tlabel="$(printf '%s' "$proto" | tr '[:lower:]' '[:upper:]')"
             if [[ -n "$links" ]]; then
-                CB_TEXT="<b>Config $(html_escape "$u") (bug #$(html_escape "$bid"))</b>"$'\n'"<pre>$(html_escape "$links")</pre>"
+                # bot_gen_links sudah mengembalikan HTML siap kirim.
+                CB_TEXT="<b>${tlabel} $(html_escape "$u")</b> · bug: <code>$(html_escape "$bhost2")</code> [$(html_escape "$btyp2")]"$'\n'"${links}"
             else
-                CB_TEXT="Gagal generate config untuk $(html_escape "$u")."
+                CB_TEXT="Tidak ada link ${tlabel} untuk $(html_escape "$u") (bug $(html_escape "$bhost2") / $(html_escape "$btyp2"))."
             fi
-            kb_new; kb_row "$(kb_btn "🔁 Bug lain" "gb:$u")" "$(kb_btn "⬅️ Kembali" "i:$u")"; CB_KB="$(kb_out)" ;;
+            kb_new
+            kb_row "$(kb_btn "🔁 Tipe lain" "gx:$u:$bid")" "$(kb_btn "🐛 Bug lain" "gb:$u")"
+            kb_row "$(kb_btn "⬅️ Kembali" "i:$u")"; CB_KB="$(kb_out)" ;;
         dl:*|dp:*)
             page="${data#*:}"
             CB_TEXT="<b>Hapus user</b> - pilih user:"
@@ -310,14 +373,18 @@ bot_wizard_add() {  # bot_wizard_add "USER PASS DAY" -> CB_TEXT/CB_KB
         return 0
     fi
     exp="$(expiry_from_days "$days")"
-    user_add "$name" "$(uuid_gen)" "$pass" "$exp" "vless,vmess,trojan"
+    user_add "$name" "$(uuid_gen)" "$pass" "$exp" "all"
     if [[ "${NETMEDIA_DRY_RUN:-0}" != "1" ]]; then
         bash "$CODE_DIR/scripts/add-ssh-user.sh" "$name" "$pass" "$days" >/dev/null 2>&1 || true
     fi
     reload_xray >/dev/null 2>&1 || true
-    links="$(bot_gen_links "$name" "$bid")"
+    if [[ "$bid" == "0" ]]; then
+        links="$(bot_gen_links "$name" "0")"
+    else
+        links="$(bot_gen_links "$name" "$bid")"
+    fi
     out="<b>Akun dibuat: $(html_escape "$name")</b>"$'\n'
-    out+="Expiry: $(fmt_exp "$exp")  Bug: #$(html_escape "$bid")"$'\n'
+    out+="Expiry: $(fmt_exp "$exp")  Bug: $( [[ "$bid" == 0 ]] && echo 'tanpa bug' || echo "#$(html_escape "$bid")" )"$'\n'
     if [[ -n "$links" ]]; then out+="<pre>$(html_escape "$links")</pre>"
     else out+="Gagal generate link, cek panel."
     fi

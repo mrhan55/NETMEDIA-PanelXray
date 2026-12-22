@@ -26,6 +26,7 @@ BUG_ID=""
 BUG_EXPLICIT=0
 WITH_SPEC=0
 DETAIL=0
+PROTO_FILTER=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --raw)  MODE="raw" ;;
@@ -34,6 +35,7 @@ while [[ $# -gt 0 ]]; do
         --spec) WITH_SPEC=1 ;;
         --spec-brief) WITH_SPEC=2 ;;
         --bug)  BUG_ID="${2:-}"; BUG_EXPLICIT=1; shift ;;
+        --proto) PROTO_FILTER="${2:-}"; shift ;;
         *)      ;;
     esac
     shift
@@ -43,6 +45,16 @@ done
 LINE="$(user_get "$USER_NAME")"
 [[ -z "$LINE" ]] && { msg_err "User '$USER_NAME' tidak ada."; exit 1; }
 IFS='|' read -r U UUID PASS EXP PROTOS <<< "$LINE"
+
+# PROTOS bisa berisi daftar Xray (vless,vmess,trojan) atau "all" (semua akses).
+[[ "$PROTOS" == "all" ]] && PROTOS="vless,vmess,trojan"
+proto_allowed() {  # proto_allowed PROTO -> 0 jika akun berhak atas PROTO
+    local p="$1"
+    [[ "$PROTOS" == "all" ]] && return 0
+    [[ ",$PROTOS," == *",$p,"* ]] && return 0
+    [[ "$PROTOS" == *"$p"* ]] && return 0
+    return 1
+}
 
 DOMAIN="$(get_env DOMAIN xray.local)"
 PORT_TLS="$(get_env PORT_TLS 443)"
@@ -148,7 +160,7 @@ build_one() {  # build_one PROTO NET ROUTE_PATH IPORT SEC
             fi
             local j
             j=$(printf '{"v":"2","ps":"%s","add":"%s","port":"%s","id":"%s","aid":"0","scy":"auto","net":"%s","type":"%s","host":"%s","path":"%s","tls":"%s","sni":"%s","alpn":"%s","fp":"%s","allowInsecure":%s}' \
-                "${label}-${U}" "$addr" "$port" "$UUID" "$net" "$type_field" "$hosthdr" "$path" "$tls_field" "$sni_field" "$alpn_field" "$FP" "$insecure_field")
+                "$( [[ "$sec" == "none" ]] && echo "${label}-nTLS-${U}" || echo "${label}-${U}" )" "$addr" "$port" "$UUID" "$net" "$type_field" "$hosthdr" "$path" "$tls_field" "$sni_field" "$alpn_field" "$FP" "$insecure_field")
             printf 'vmess://%s\n' "$(printf '%s' "$j" | b64)"
             ;;
     esac
@@ -157,8 +169,8 @@ build_one() {  # build_one PROTO NET ROUTE_PATH IPORT SEC
 # ---------- Spek manual per-mode (untuk bikin config sendiri) ----------
 # Diturunkan dari route_table + params_for, jadi path/serviceName selalu sama
 # dengan yang dipakai Xray di server.
-port_alt_tls()  { echo "$(get_env PORT_ALT_TLS '8443 8880' | tr ' ' ',')"; }
-port_alt_ntls() { echo "$(get_env PORT_ALT_NTLS '2082 2083 3128' | tr ' ' ',')"; }
+port_alt_tls()  { echo "$(get_env PORT_ALT_TLS '8443' | tr ' ' ',')"; }
+port_alt_ntls() { echo "$(get_env PORT_ALT_NTLS '2086 8080 8880' | tr ' ' ',')"; }
 
 port_alt_without() {  # port_alt_without LIST PORT -> LIST tanpa PORT
     local list="$1" skip="$2" out="" p
@@ -225,6 +237,11 @@ spec_block() {  # spec_block PROTO NET ROUTE_PATH SEC
 
 emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
     local skip_aktif="${1:-0}"
+    # --proto ssh: cukup blok SSH (tanpa spec Xray)
+    if [[ "$PROTO_FILTER" == "ssh" ]]; then
+        ssh_block
+        return 0
+    fi
     echo "=====-XRAY&SSH by NETMEDIA======="
     echo "Remarks : $U"
     echo "Domain  : $DOMAIN"
@@ -239,6 +256,7 @@ emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
     echo "path Websocket, HTTPUpgrade & gRPC serviceName:"
     local proto tr path iport label n=0 ws hu gr pname
     for proto in ${PROTOS//,/ }; do
+        [[ -n "$PROTO_FILTER" && "$PROTO_FILTER" != "$proto" ]] && continue
         ws=""; hu=""; gr=""
         while IFS='|' read -r p tr path iport label; do
             [[ "$p" == "$proto" ]] || continue
@@ -268,6 +286,7 @@ emit_spec_brief() {  # versi ringkas untuk bot Telegram (batas 4096 char)
     echo "MODE AKTIF (server ini):"
     local sec addr sni hosthdr alpn insec bpath rpath port tlsval
     for proto in ${PROTOS//,/ }; do
+        [[ -n "$PROTO_FILTER" && "$PROTO_FILTER" != "$proto" ]] && continue
         echo "----- $(echo "$proto" | tr '[:lower:]' '[:upper:]') -----"
         while IFS='|' read -r p tr path iport label; do
             [[ "$p" == "$proto" ]] || continue
@@ -317,7 +336,7 @@ emit_spec_all() {  # emit_spec_all -> spek semua mode yang aktif
     local proto tr path iport label
     while IFS='|' read -r proto tr path iport label; do
         [[ -z "$proto" ]] && continue
-        [[ "$PROTOS" == *"$proto"* ]] || continue
+        proto_allowed "$proto" || continue
         net_allowed "$tr" || continue
         sec_allowed tls  && spec_block "$proto" "$tr" "$path" tls
         sec_allowed none && spec_block "$proto" "$tr" "$path" none
@@ -364,7 +383,8 @@ emit_sec() {  # emit_sec tls|none [show_head]
     local any=0 proto tr path iport
     while IFS='|' read -r proto tr path iport label; do
         [[ -z "$proto" ]] && continue
-        [[ "$PROTOS" == *"$proto"* ]] || continue
+        proto_allowed "$proto" || continue
+        [[ -n "$PROTO_FILTER" && "$PROTO_FILTER" != "$proto" ]] && continue
         net_allowed "$tr" || continue
         (( any == 0 )) && { (( show_head == 1 )) && { echo "$hdr"; echo; }; }
         local ln; ln="$(build_one "$proto" "$tr" "$path" "$iport" "$sec")"
@@ -386,7 +406,7 @@ detail_links() {  # detail_links: #LABEL-user / link / garis, persis template
         sec_allowed "$sec" || continue
         while IFS='|' read -r proto tr path iport label; do
             [[ -z "$proto" ]] && continue
-            [[ "$PROTOS" == *"$proto"* ]] || continue
+            proto_allowed "$proto" || continue
             net_allowed "$tr" || continue
             ln="$(build_one "$proto" "$tr" "$path" "$iport" "$sec")"
             [[ -z "$ln" ]] && continue
@@ -404,7 +424,7 @@ json_routes() {
     local rpath port tlsval
     while IFS='|' read -r proto tr path iport label; do
         [[ -z "$proto" ]] && continue
-        [[ "$PROTOS" == *"$proto"* ]] || continue
+        proto_allowed "$proto" || continue
         net_allowed "$tr" || continue
         for sec in tls none; do
             sec_allowed "$sec" || continue
@@ -438,9 +458,13 @@ case "$MODE" in
             echo
             detail_links
         else
-            emit_sec tls 0
-            emit_sec none 0
-            if (( DETAIL )); then echo; ssh_block; fi
+            if [[ "$PROTO_FILTER" == "ssh" ]]; then
+                ssh_block
+            else
+                emit_sec tls 0
+                emit_sec none 0
+                if (( DETAIL )); then echo; ssh_block; fi
+            fi
         fi
         ;;
     json)

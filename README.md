@@ -68,8 +68,8 @@ apt-get install -y curl wget unzip openssl cron ca-certificates nginx dropbear q
 6. **Cloudflare Tunnel token** (opsional, dari Zero Trust → Tunnels → run token; kosongkan = skip)
 7. Bug host inject (opsional)
 8. Path-path kustom (bisa default)
-9. Port-port
-10. **SlowDNS / DNS tunnel (opsional)**: pasang? NS utama, NS HC, port UDP, upstream
+9. Port-port (TLS, non-TLS, alternatif nginx, Dropbear internal; BHTTP/HCR opsional)
+10. **SlowDNS / DNS tunnel (opsional)**: pasang? NS utama, NS HC, port UDP dnstt (5300), port UDP hc-server (5301), upstream, dnsdist :53
 11. User admin pertama (username, password SSH, expiry)
 
 Setelah selesai, jalankan `netmedia` untuk membuka menu, atau periksa status dengan `svc status xray`.
@@ -151,27 +151,29 @@ Paksa mode tertentu: `NETMEDIA_KEEPALIVE_MODE=systemd|sandbox`.
 
 ### SlowDNS / DNS tunnel
 
-Modul opsional (`lib/slowdns.sh`) yang membuat akun panel bisa dipakai di aplikasi tunnel berbasis DNS (HTTP Custom, Tomato Tunnel, 1FTunnel, dnstt-client). Satu VPS melayani dua NS:
+Modul opsional (`lib/slowdns.sh`) yang membuat akun panel bisa dipakai di aplikasi tunnel berbasis DNS (HTTP Custom, Tomato Tunnel, 1FTunnel, dnstt-client). Satu VPS melayani dua NS dengan satu keypair:
 
-| Layanan | Port | NS | Klien |
-|---|---|---|---|
-| `dnstt-server` | UDP 53 (`PORT_DNSTT`) | `ns.<domain>` | Tomato Tunnel (`dns_type TXT`), dnstt-client |
-| `slowdns` ePro | UDP 5300 (`PORT_SLOWDNS`) | `ns-hc.<domain>` | HTTP Custom (Method SlowDNS, Type FT) |
+| Layanan | Binary | Port | NS | Klien |
+|---|---|---|---|---|
+| DNS tunnel (dnstt) | `dnstt-server` | UDP 5300 (`PORT_DNSTT`) | `ns.<domain>` | Tomato Tunnel (`dns_type TXT`), dnstt-client |
+| DNS tunnel HC | `hc-server` | UDP 5301 (`PORT_SLOWDNS`) | `ns-hc.<domain>` | HTTP Custom (Method SlowDNS, Type FT) |
+| Dispatcher | `dnsdist` | UDP/TCP 53 | kedua NS | opsional (`DNSDIST=y`) |
 
 Keduanya murni forwarder TCP: upstream bisa diarahkan ke **SSH (22), VLESS, VMess, atau Trojan** (port inbound Xray). Ganti target kapan saja:
 
 ```bash
 sed -i 's/^SLOWDNS_UP=.*/SLOWDNS_UP=127.0.0.1:10001/' /etc/netmedia-panel/env   # VLESS
 sed -i 's/^SLOWDNS_UP2=.*/SLOWDNS_UP2=127.0.0.1:10002/' /etc/netmedia-panel/env  # VMess (NS HC)
-systemctl restart netmedia-dnstt netmedia-slowdns
+systemctl restart netmedia-dnstt netmedia-dnstt-hc
 ```
 
 Yang disiapkan installer otomatis:
 
-1. Binary `dnstt-server` + `slowdns` dari release `risqinf/autoscript`, **diverifikasi checksum `.sha256`** sebelum dipakai.
-2. Keypair di `/etc/slowdns/` (`dnstt-server.key/.pub`, `slowdns-server.key/.pub`); public key disimpan di `env` (`SLOWDNS_DNS_PUB`, `SLOWDNS_HC_PUB`).
-3. Unit systemd `netmedia-dnstt` + `netmedia-slowdns` (sandbox: pidfile lewat keepalive).
-4. Kartu koneksi (`slowdns_info`) untuk menu/bot: NS, port, pubkey, tipe record, upstream.
+1. Binary `dnstt-server` + `hc-server` dari release `risqinf/autoscript`, **diverifikasi checksum `.sha256`** sebelum dipakai.
+2. Satu keypair di `/etc/slowdns/` (`slowdns-server.key/.pub`; `dnstt-server.key` symlink); public key disimpan di `env` (`SLOWDNS_DNS_PUB`, `SLOWDNS_HC_PUB`).
+3. Unit systemd `netmedia-dnstt` + `netmedia-dnstt-hc` (sandbox: pidfile lewat keepalive).
+4. `dnsdist` di :53 meneruskan ke kedua port (bisa dimatikan dengan `DNSDIST=n`).
+5. Kartu koneksi (`slowdns_info`) untuk menu/bot: NS, port, pubkey, tipe record, upstream.
 
 DNS publik yang wajib ada di Cloudflare (DNS-only, jangan proxied):
 

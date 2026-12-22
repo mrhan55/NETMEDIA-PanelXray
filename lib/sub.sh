@@ -8,7 +8,18 @@
 # ============================================================
 
 sub_enabled() { [[ "$(get_env SUBPAGE n)" == "y" ]]; }
-sub_base_url() { echo "https://$(get_env DOMAIN xray.local)/sub"; }
+# Port & layanan dari satu sumber (lib/ports.sh) bila tersedia.
+if ! declare -F ports_summary_html >/dev/null; then
+    for _p in "$(dirname "${BASH_SOURCE[0]}")/ports.sh" "$CODE_DIR/lib/ports.sh"; do
+        [[ -f "$_p" ]] && { . "$_p"; break; }
+    done
+    unset _p
+fi
+# Host halaman subscription: SUB_HOST bila diset (mis. ini.domain), jatuh ke DOMAIN.
+sub_host() { local h; h="$(get_env SUB_HOST "")"; echo "${h:-$(get_env DOMAIN xray.local)}"; }
+sub_base_url() { echo "https://$(sub_host)/sub"; }
+# URL siap-bagikan per akun: https://HOST/sub?id=USER
+sub_url() { echo "$(sub_base_url)?id=$1"; }
 
 # ---- helper ----
 sub_esc() {
@@ -71,11 +82,63 @@ sub_expiry_html() {
 }
 
 sub_traffic_html() {
-    local t up down; t="$(user_traffic "$1" 2>/dev/null || true)"
+    # Live: ambil selisih counter dalam jendela 1 detik -> 0 bila akun tidak dipakai.
+    local u="$1" t1 t2 up1 down1 up2 down2 dup ddown
+    t1="$(user_traffic "$u" 2>/dev/null || true)"
+    [[ -z "$t1" ]] && { printf '&mdash;'; return 0; }
+    up1="${t1%%|*}"; down1="${t1##*|}"
+    sleep 1
+    t2="$(user_traffic "$u" 2>/dev/null || true)"
+    up2="${t2%%|*}"; down2="${t2##*|}"
+    dup=$(( $(as_int "${up2:-0}") - $(as_int "${up1:-0}") ))
+    ddown=$(( $(as_int "${down2:-0}") - $(as_int "${down1:-0}") ))
+    (( dup < 0 )) && dup=0
+    (( ddown < 0 )) && ddown=0
+    printf '↑ %s / ↓ %s' "$(fmt_bytes "$dup")" "$(fmt_bytes "$ddown")"
+}
+
+# Pemakaian data akun (persisten): akumulasi uplink+downlink dari stats Xray per user
+# ke $PANEL_DIR/usage.db, sehingga tidak hilang saat service/stat di-reset.
+# Traffic = counter live Xray; Data Usage = total kumulatif akun ini.
+SUB_USAGE_DB="${SUB_USAGE_DB:-$PANEL_DIR/usage.db}"
+sub_usage_sync() {  # sub_usage_sync USER UPLINK DOWNLINK -> baris akumulasi baru
+    local u="$1" up="$2" down="$3" last_up=0 last_down=0 tot_up=0 tot_down=0 line
+    line="$(grep -m1 "^${u}|" "$SUB_USAGE_DB" 2>/dev/null || true)"
+    if [[ -n "$line" ]]; then
+        IFS='|' read -r _ last_up last_down tot_up tot_down <<< "$line"
+    fi
+    # Counter Xray bisa turun (service restart) -> anggap sisa pemakaian baru.
+    if (( up < ${last_up:-0} )); then tot_up=$(( tot_up + up )); else tot_up=$(( tot_up + up - ${last_up:-0} )); fi
+    if (( down < ${last_down:-0} )); then tot_down=$(( tot_down + down )); else tot_down=$(( tot_down + down - ${last_down:-0} )); fi
+    local out="${u}|${up}|${down}|${tot_up}|${tot_down}"
+    mkdir -p "$(dirname "$SUB_USAGE_DB")" 2>/dev/null || true
+    if [[ -n "$line" ]]; then
+        local tmp; tmp="$(mktemp)"
+        awk -F'|' -v u="$u" -v repl="$out" 'BEGIN{OFS="|"} $1==u{$0=repl} {print}' "$SUB_USAGE_DB" > "$tmp" && mv -f "$tmp" "$SUB_USAGE_DB"
+    else
+        echo "$out" >> "$SUB_USAGE_DB"
+    fi
+    echo "$tot_up|$tot_down"
+}
+
+sub_usage_html() {
+    local u="$1" t up down exp tot_up tot_down days avg
+    t="$(user_traffic "$u" 2>/dev/null || true)"
     [[ -z "$t" ]] && { printf '&mdash;'; return 0; }
-    up="${t%%|*}"; down="${t##*|}"; local tot=$(( ${up:-0} + ${down:-0} ))
-    printf '%s <span class="muted">(↑ %s / ↓ %s)</span>' \
-        "$(fmt_bytes "$tot")" "$(fmt_bytes "${up:-0}")" "$(fmt_bytes "${down:-0}")"
+    up="${t%%|*}"; down="${t##*|}"
+    IFS='|' read -r tot_up tot_down < <(sub_usage_sync "$u" "$(as_int "${up:-0}")" "$(as_int "${down:-0}")")
+    exp="$(user_get "$u" | cut -d'|' -f4)"
+    days=""
+    if [[ "$exp" =~ ^[0-9]+$ ]] && (( exp > 0 )); then
+        days=$(( ( $(date +%s) - ( exp - 30 * 86400 ) ) / 86400 ))
+        (( days < 1 )) && days=1
+    fi
+    if [[ -n "$days" ]]; then
+        avg="$(fmt_bytes "$(( (tot_up + tot_down) / days ))")"
+        printf '%s <span class="muted">~%s/hari</span>' "$(fmt_bytes "$(( tot_up + tot_down ))")" "$avg"
+    else
+        printf '%s' "$(fmt_bytes "$(( tot_up + tot_down ))")"
+    fi
 }
 
 sub_ovpn_config() {  # sub_ovpn_config USER [PORT]
@@ -133,7 +196,8 @@ sub_render() {
     zport="$(get_env ZIVPN_PORT 5667)"
     ns1="$(get_env SLOWDNS_NS ns).${dom}"
     ns2="$(get_env SLOWDNS_NS2 ns-hc).${dom}"
-    # satu keypair dipakai dua NS (ePro :53 dan dnstt :5300) -> satu pubkey
+    local bughost; bughost="$(get_env BUG_HOST "$dom")"
+    # satu keypair dipakai dua jalur (dnstt 5300 dan hc-server 5301) -> satu pubkey
     pub_slow="$(sub_pubkey)"
 
     local trojan_links vless_links vmess_links
@@ -177,14 +241,23 @@ ul.lst{list-style:none;margin:0;padding:0}
 ul.lst li{padding:8px 0;border-bottom:1px dashed rgba(30,48,80,.7)}
 ul.lst li:last-child{border-bottom:0}
 .link-name{font-weight:700;font-size:11px;color:var(--acc);text-transform:uppercase;display:block;margin-bottom:4px;letter-spacing:.04em}
-.link-row{display:flex;align-items:flex-start;gap:8px}
-.link-text{font-family:ui-monospace,monospace;font-size:11.5px;color:#c4d7f0;background:var(--ln);padding:7px 9px;border-radius:6px;word-break:break-all;flex:1;border:1px solid var(--bd);line-height:1.5;max-height:120px;overflow:auto}
+.link-row{display:flex;align-items:flex-start;gap:8px;min-width:0}
+.link-text{font-family:ui-monospace,monospace;font-size:11.5px;color:#c4d7f0;background:var(--ln);padding:7px 9px;border-radius:6px;word-break:break-all;flex:1 1 auto;min-width:0;border:1px solid var(--bd);line-height:1.5;max-height:120px;overflow:auto}
 .cp-btn{cursor:pointer;border:none;padding:7px 12px;border-radius:7px;background:var(--acc);color:#04121f;font-weight:700;font-size:12px;white-space:nowrap;flex-shrink:0}
 .cp-btn:hover{opacity:.85}
+.pl-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed rgba(30,48,80,.7);min-width:0}
+.pl-row:last-of-type{border-bottom:0}
+.pl-name{flex:0 0 62px;font-weight:700;font-size:11px;color:var(--acc);text-transform:uppercase;letter-spacing:.03em}
+.pl-prev{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,monospace;font-size:11px;color:#c4d7f0;background:var(--ln);padding:6px 8px;border-radius:6px;border:1px solid var(--bd)}
 .btn{display:inline-block;margin:10px 4px 0 0;padding:8px 16px;border-radius:8px;background:var(--acc);color:#04121f;font-weight:700;text-decoration:none;font-size:13px}
 .btn:hover{opacity:.85}
 .note{color:var(--mut);font-size:12px;margin-top:8px}
 .cmt{color:var(--mut);font-size:11px;text-align:center;margin-top:14px}
+.next-link{display:flex;align-items:center;gap:10px;margin-top:12px;padding:12px 14px;background:var(--card);border:1px solid var(--bd);border-radius:12px;text-decoration:none}
+.next-link:hover{border-color:var(--acc)}
+.next-link .nl-t{color:var(--acc);font-weight:700;font-size:13px;letter-spacing:.03em}
+.next-link .nl-d{color:var(--mut);font-size:12px;flex:1}
+.next-link .nl-a{color:var(--acc);font-weight:700;font-size:18px}
 </style></head><body><div class="wrap">
 <h1>NETMEDIA Subscription</h1>
 <div class="sub">${dom} &middot; halaman akun <b>${u}</b></div>
@@ -197,9 +270,10 @@ ul.lst li:last-child{border-bottom:0}
   <div class="kv"><div class="k">UUID</div><div class="v" style="font-size:12px">${uuid}</div></div>
   <div class="kv"><div class="k">Kuota / Devices</div><div class="v">$(get_env DEVICE_LIMIT 'Tanpa batas')</div></div>
   <div class="kv"><div class="k">Traffic</div><div class="v">$(sub_traffic_html "$u")</div></div>
-  <div class="kv"><div class="k">NS Host (Tomato)</div><div class="v">${ns1}<br><span class="muted">pubkey:</span> <span style="font-size:11px">${pub_slow}</span></div></div>
-  <div class="kv"><div class="k">NS Host (HTTP Custom)</div><div class="v">${ns2}<br><span class="muted">pubkey:</span> <span style="font-size:11px">${pub_slow}</span></div></div>
-  <div class="kv"><div class="k">Port SlowDNS</div><div class="v">UDP ${pslow} (HTTP Custom) / UDP ${pdnstt} (Tomato)</div></div>
+  <div class="kv"><div class="k">Data Usage</div><div class="v">$(sub_usage_html "$u")</div></div>
+  <div class="kv"><div class="k">NS Host</div><div class="v">$(copyable ns1 "${ns1}")</div></div>
+  <div class="kv"><div class="k">NS Host HC</div><div class="v">$(copyable ns2 "${ns2}")</div></div>
+  <div class="kv"><div class="k">Port SlowDNS</div><div class="v">UDP $(copyable p_dnstt "${pdnstt}") (NS) / UDP $(copyable p_hc "${pslow}") (NS HC)</div></div>
 </div>
 
 <!-- CREDENTIALS -->
@@ -207,7 +281,8 @@ ul.lst li:last-child{border-bottom:0}
   <div class="box"><div class="pt">Kredensial Login</div>
     <div class="pw">
       <span class="k" style="color:var(--mut);font-size:13px;min-width:80px">Username</span>
-      <span class="pw-val">${u}</span>
+      <span class="pw-val" id="user-val">${u}</span>
+      <button class="cp-btn" onclick="cpy('user-val')" title="Salin">Salin</button>
     </div>
     <div class="pw" style="margin-top:6px">
       <span class="k" style="color:var(--mut);font-size:13px;min-width:80px">Password</span>
@@ -223,15 +298,21 @@ ul.lst li:last-child{border-bottom:0}
   <div class="pt" style="margin-bottom:10px">Port &amp; Konfigurasi Layanan</div>
 
   <div class="box">
-  <div class="pg"><div class="pt">SSH</div>
-    <div class="pr"><span class="k">SSH WS (TLS)</span><span class="v">${ptls} — path <code>${pssh}</code></span></div>
-    <div class="pr"><span class="k">SSH WS (non-TLS)</span><span class="v">${pntls} — path <code>${pssh}</code></span></div>
-    <div class="pr"><span class="k">SSH WS SSL alternatif</span><span class="v">${alt_tls}</span></div>
-    <div class="pr"><span class="k">SSH WS non-TLS alternatif</span><span class="v">${squid_ports}</span></div>
-    <div class="pr"><span class="k">SSH Dropbear</span><span class="v">${pdb}</span></div>
-    <div class="pr"><span class="k">SlowDNS (Tomato)</span><span class="v">NS: <code>${ns1}</code> / PubKey: <code>${pub_slow}</code> / Port: ${pdnstt}</span></div>
-    <div class="pr"><span class="k">SlowDNS (HTTP Custom)</span><span class="v">NS: <code>${ns2}</code> / PubKey: <code>${pub_slow}</code> / Port: ${pslow}</span></div>
+  <div class="pg"><div class="pt">SSH &amp; Tunnel</div>
+$(ports_summary_html)
+    <div class="pr"><span class="k">NS Host</span><span class="v">$(copyable pr_ns1 "${ns1}") / Port: $(copyable pr_pd "${pdnstt}")</span></div>
+    <div class="pr"><span class="k">NS Host HC</span><span class="v">$(copyable pr_ns2 "${ns2}") / Port: $(copyable pr_ph "${pslow}")</span></div>
+    <div class="pr"><span class="k">PubKey SlowDNS</span><span class="v">$(copyable pr_pub "${pub_slow}")</span></div>
   </div>
+  </div>
+
+  <!-- PAYLOADS SSH (template HTTP Custom: [crlf] [bug] [ua] [split] tetap utuh) -->
+  <div class="box">
+  <div class="pg"><div class="pt">SSH Payloads</div></div>
+  <div class="pl-row"><span class="pl-name">WS</span><code class="pl-prev" id="pl-ws">GET / HTTP/1.1[crlf]Host: [bug][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]</code><button class="cp-btn" onclick="cpy('pl-ws')" title="Salin">Salin</button></div>
+  <div class="pl-row"><span class="pl-name">WS TLS</span><code class="pl-prev" id="pl-wstls">GET wss://[bug]/ HTTP/1.1[crlf]Host: [bug][crlf]Connection: Upgrade[crlf]User-Agent: [ua][crlf]Upgrade: websocket[crlf][crlf]</code><button class="cp-btn" onclick="cpy('pl-wstls')" title="Salin">Salin</button></div>
+  <div class="pl-row"><span class="pl-name">Enhanced</span><code class="pl-prev" id="pl-enh">HEAD / HTTP/1.1[crlf]Host: [bug][crlf][crlf]PATCH / HTTP/1.1[crlf]Host: [bug][crlf]Upgrade: websocket[crlf][crlf][split]HTTP/1.1[crlf][crlf]</code><button class="cp-btn" onclick="cpy('pl-enh')" title="Salin">Salin</button></div>
+  <div class="note">Ganti <code>[bug]</code> otomatis oleh HTTP Custom sesuai bug host yang kamu pilih.</div>
   </div>
 
   <div class="box">
@@ -264,6 +345,13 @@ ul.lst li:last-child{border-bottom:0}
 
 <div class="cmt">NETMEDIA &middot; ${dom}</div>
 
+<!-- SHORTCUT KE PANEL BERIKUTNYA -->
+<a class="next-link" href="/status">
+  <span class="nl-t">SERVER STATUS</span>
+  <span class="nl-d">resource, bandwidth, layanan &amp; info server</span>
+  <span class="nl-a">›</span>
+</a>
+
 <script>
 function cpy(id){const el=document.getElementById(id);navigator.clipboard.writeText(el.textContent).then(()=>{const b=el.closest('.link-row,.pw').querySelector('.cp-btn');const o=b.textContent;b.textContent='Tersalin!';setTimeout(()=>b.textContent=o,1200)})||(el.select&&document.execCommand('copy'))}
 document.querySelectorAll('.tab').forEach(function(t){t.addEventListener('click',function(){
@@ -280,12 +368,42 @@ EOF
 sub_write_pages() {
     local dir="$SUB_DIR" u n=0
     mkdir -p "$dir"
+    # indeks: /sub/ tanpa id -> daftar akun
+    sub_index_page > "$dir/index.html" 2>/dev/null || true
     while IFS='|' read -r u _ _ _ _; do
         [[ -z "$u" ]] && continue
         sub_render "$u" > "$dir/$u.html" 2>/dev/null && n=$((n+1))
         [[ "$(get_env OVPN n)" == "y" ]] && sub_ovpn_config "$u" > "$dir/$u.ovpn" 2>/dev/null || true
     done < "$USER_DB"
     msg_ok "$n halaman subscription ditulis ke $dir"
+}
+
+# Daftar akun (halaman /sub/)
+sub_index_page() {
+    local u list=""
+    while IFS='|' read -r u _ _ _ _; do
+        [[ -z "$u" ]] && continue
+        list+="<a class=\"link-row\" href=\"/sub/${u}\"><span>${u}</span><span class=\"ar\">›</span></a>"
+    done < "$USER_DB"
+    cat <<EOF
+<!doctype html><html lang="id"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NETMEDIA · Subscription</title>
+<style>
+:root{--bg:#0b1220;--card:#131d2d;--fg:#dce8f8;--mut:#7a95bc;--acc:#38bdf8;--bd:#1e3050}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 system-ui,Segoe UI,sans-serif;padding:16px}
+.wrap{max-width:640px;margin:0 auto}h1{font-size:18px;margin:0 0 2px}.sub{color:var(--mut);font-size:12px;margin-bottom:18px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+.link-row{display:flex;justify-content:space-between;padding:10px 4px;border-bottom:1px dashed rgba(30,48,80,.8);color:var(--fg);text-decoration:none}
+.link-row:last-child{border-bottom:0}.ar{color:var(--mut)}
+.btn{display:inline-block;margin-top:6px;padding:8px 16px;border-radius:8px;background:var(--acc);color:#04121f;font-weight:700;font-size:13px;text-decoration:none}
+</style></head><body><div class="wrap">
+<h1>NETMEDIA Subscription</h1>
+<div class="sub">$(get_env DOMAIN xray.local) · pilih akun</div>
+<div class="card">${list:-<div style="color:var(--mut)">belum ada akun</div>}</div>
+<a class="btn" href="/status">SERVER STATUS</a>
+</div></body></html>
+EOF
 }
 
 sub_write_one() {

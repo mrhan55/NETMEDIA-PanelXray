@@ -57,7 +57,7 @@ valid_user_name "savana"   && ok "username savana valid"   || bad "username sava
 valid_password "S3cret!"    && ok "password S3cret! diterima"    || bad "password S3cret! diterima"
 
 echo
-echo "=== 3. Link klien: 10 route x TLS/non-TLS ==="
+echo "=== 3. Link klien: 12 route x TLS/non-TLS ==="
 user_add "budi" "11111111-2222-3333-4444-555555555555" "rahasia" 0 "vless,vmess,trojan"
 set_env DOMAIN "panel.test"
 set_env PORT_TLS "443"
@@ -68,8 +68,8 @@ n_vless=$(printf '%s\n' "$LINKS" | grep -c '^vless://')
 n_vmess=$(printf '%s\n' "$LINKS" | grep -c '^vmess://')
 n_trojan=$(printf '%s\n' "$LINKS" | grep -c '^trojan://')
 [[ "$n_vless" == "8" ]] && ok "vless: 8 link (4 route x 2 security)" || bad "vless: 8 link" "dapat $n_vless"
-[[ "$n_vmess" == "6" ]] && ok "vmess: 6 link (3 route x 2 security)" || bad "vmess: 6 link" "dapat $n_vmess"
-[[ "$n_trojan" == "6" ]] && ok "trojan: 6 link (3 route x 2 security)" || bad "trojan: 6 link" "dapat $n_trojan"
+[[ "$n_vmess" == "8" ]] && ok "vmess: 8 link (4 route x 2 security)" || bad "vmess: 8 link" "dapat $n_vmess"
+[[ "$n_trojan" == "8" ]] && ok "trojan: 8 link (4 route x 2 security)" || bad "trojan: 8 link" "dapat $n_trojan"
 printf '%s\n' "$LINKS" | grep -q 'type=grpc&serviceName=vless-grpc' && ok "gRPC serviceName ikut" || bad "gRPC serviceName ikut"
 printf '%s\n' "$LINKS" | grep -q 'sni=panel.test' && ok "SNI default = domain" || bad "SNI default = domain"
 JSON="$(bash "$BASE/lib/gen-links.sh" budi --json 2>&1)"
@@ -85,7 +85,7 @@ else
     echo "  (lewati xray -test: binary xray tidak ada)"
 fi
 n_in=$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))['inbounds']))" "$T/config.json" 2>/dev/null || echo 0)
-[[ "$n_in" == "11" ]] && ok "11 inbound (api + 10 route)" || bad "11 inbound (api + 10 route)" "dapat $n_in"
+[[ "$n_in" == "13" ]] && ok "13 inbound (api + 12 route)" || bad "13 inbound (api + 12 route)" "dapat $n_in"
 
 echo
 echo "=== 5. Config nginx (nginx -t) ==="

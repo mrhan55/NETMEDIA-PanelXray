@@ -120,16 +120,19 @@ gen_config() {
 
     printf '\n  ],\n'
 
-    # Routing: blokir akses ke jaringan privat VPS bila diminta
+    # Routing: koneksi dari inbound API harus ke outbound "api" (StatsService),
+    # kalau tidak statsquery gagal dan trafik user selalu 0.
+    printf '  "routing": {\n'
+    printf '    "domainStrategy": "AsIs",\n'
+    printf '    "rules": [\n'
+    printf '      {"type": "field", "inboundTag": ["api"], "outboundTag": "api"},\n'
     if [[ "$(get_env BLOCK_PRIVATE 0)" == "1" ]]; then
-        printf '  "routing": {\n'
-        printf '    "domainStrategy": "AsIs",\n'
-        printf '    "rules": [\n'
+        # Blokir akses ke jaringan privat VPS bila diminta
         printf '      {"type": "field", "ip": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "::1/128", "fc00::/7"], "outboundTag": "block"},\n'
-        printf '      {"type": "field", "network": "tcp,udp", "outboundTag": "direct"}\n'
-        printf '    ]\n'
-        printf '  },\n'
     fi
+    printf '      {"type": "field", "network": "tcp,udp", "outboundTag": "direct"}\n'
+    printf '    ]\n'
+    printf '  },\n'
 
     printf '  "outbounds": [\n'
     printf '    {"tag": "direct", "protocol": "freedom", "settings": {"domainStrategy": "UseIP"}},\n'

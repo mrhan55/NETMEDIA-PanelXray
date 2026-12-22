@@ -280,12 +280,17 @@ while true; do
             if [[ -n "$CB_FILE" && -f "$CB_FILE" ]]; then
                 send_file "$chat" "$CB_FILE" "$CB_TEXT"
             elif (( ${#CB_TEXT} > 4000 )); then
-                # teks kepanjangan untuk editMessageText/sendMessage: kirim sebagai file .txt
-                f="$(mktemp)"
-                printf '%s\n' "$CB_TEXT" | sed -e 's/<[^>]*>//g' > "$f"
-                send_file "$chat" "$f" "Config (teks kepanjangan, dikirim sebagai file)"
-                rm -f "$f"
-                send "$chat" "Pilih lagi:" "$CB_KB"
+                # Teks kepanjangan: pecah jadi beberapa pesan biasa (bukan file), lalu kirim menu.
+                chunk=""; first=1
+                while IFS= read -r line2 || [[ -n "$line2" ]]; do
+                    if (( ${#chunk} + ${#line2} + 1 > 3500 )); then
+                        send "$chat" "$chunk" "$( (( first )) && echo "$CB_KB" )"
+                        first=0; chunk=""
+                    fi
+                    chunk+="${line2}"$'\n'
+                done <<< "$CB_TEXT"
+                [[ -n "$chunk" ]] && send "$chat" "$chunk" "$( (( first )) && echo "$CB_KB" )"
+                (( first )) || send "$chat" "Pilih lagi:" "$CB_KB"
             elif ! edit_menu "$chat" "$mid" "$CB_TEXT" "$CB_KB"; then
                 send "$chat" "$CB_TEXT" "$CB_KB"
             fi
@@ -311,7 +316,15 @@ while true; do
             fi
         fi
         if [[ "$text" == "/start" || "$text" == "/menu" ]]; then
-            send "$chat" "$(bot_text_main)" "$(reply_main)"
+            # Hanya menu utama DI DALAM chat (inline). Reply keyboard bawah
+            # dikirim sekali per chat saja supaya tidak dobel.
+            kbmark="$RUN_DIR/bot_kb_sent_${chat}"
+            if [[ ! -f "$kbmark" ]]; then
+                send "$chat" "Menu bawah diaktifkan. Ketik /start kapan saja." "$(reply_main)"
+                : > "$kbmark" 2>/dev/null || true
+            fi
+            bot_cb "main"
+            send "$chat" "$CB_TEXT" "$CB_KB"
             continue
         fi
         handle_cmd "$uid|$chat|$text"
