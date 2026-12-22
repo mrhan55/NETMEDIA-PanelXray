@@ -63,7 +63,21 @@
     <div class="row mb-4 align-items-center">
         <div class="col-md-6">
             <h2 class="fw-bold mb-0 text-uppercase"><i class="fas fa-database text-primary me-2"></i> Master Data VPN</h2>
-        </div>
+            </div>
+            </div>
+            <div class="row mb-3">
+            <div class="col-12">
+            <div class="d-flex gap-2 flex-wrap">
+                <button class="btn btn-outline-secondary protocol-tab active" data-proto="all">Semua</button>
+                <button class="btn btn-outline-secondary protocol-tab" data-proto="ssh">SSH</button>
+                <button class="btn btn-outline-secondary protocol-tab" data-proto="zvpn">ZVPN</button>
+                <button class="btn btn-outline-secondary protocol-tab" data-proto="vless">VLESS</button>
+                <button class="btn btn-outline-secondary protocol-tab" data-proto="vmess">VMess</button>
+                <button class="btn btn-outline-secondary protocol-tab" data-proto="trojan">Trojan</button>
+                <button class="btn btn-outline-secondary protocol-tab" data-proto="ovpn">OpenVPN</button>
+            </div>
+            </div>
+            </div>
     </div>
 
     <div class="card shadow-sm border-0">
@@ -85,7 +99,7 @@
                         @foreach($parsedUsers as $index => $user)
                         <tr class="account-row border-bottom">
                             <td class="ps-3 text-muted py-2" data-label="No.">{{ $index + 1 }}</td>
-                            <td class="py-2" data-label="Protokol"><span class="badge bg-secondary text-uppercase">{{ $user['service'] }}</span></td>
+                            <td class="py-2" data-label="Protokol"><span class="badge bg-secondary text-uppercase proto-badge">{{ $user['service'] }}</span></td>
                             <td class="fw-bold text-primary py-2" data-label="Username">{{ $user['username'] }}</td>
                             <td class="py-2" data-label="Status">
                                 @if($user['active'] == 1)
@@ -195,6 +209,19 @@
                     form.submit();
                 }
             });
+        });
+
+        // Protocol filter tabs
+        $('.protocol-tab').on('click', function() {
+            const proto = $(this).data('proto');
+            $('.protocol-tab').removeClass('active btn-primary').addClass('btn-outline-secondary');
+            $(this).addClass('active btn-primary').removeClass('btn-outline-secondary');
+            const table = $('#masterTable').DataTable();
+            if (proto === 'all') {
+                table.column(1).search('').draw();
+            } else {
+                table.column(1).search('^' + proto + '$', true, false).draw();
+            }
         });
     });
 

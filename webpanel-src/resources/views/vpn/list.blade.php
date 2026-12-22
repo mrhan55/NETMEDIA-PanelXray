@@ -87,6 +87,21 @@
         </div>
     </div>
 
+    @if($protocol === 'zvpn')
+    <div class="row mb-4">
+        <div class="col-12">
+            <div class="alert alert-info border-0 shadow-sm mb-0">
+                <div class="d-flex align-items-center">
+                    <i class="fas fa-info-circle text-info me-2"></i>
+                    <div>
+                        <strong>ZVPN:</strong> Host <code>{{ request()->getHost() }}</code> · Port <code>5667</code> · Password dari <code>netmedia-db info</code>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    @endif
+
     <div class="card shadow-sm border-0">
         <div class="card-body p-0">
             @if(count($parsedUsers) > 0)
@@ -398,7 +413,9 @@
                         if (bug && bug.host) {
                             sni = bug.host;
                             label = info.username + " (" + (bug.label || bug.name) + ")";
-                            if (bug.type === 'ws' || bug.type === 'wc') host = bug.host;
+                            // 'ws'/'wc' ikut host bug (bug.domain); 'wc' wildcard pakai bug.host sbg host
+                            const bugType = (bug.type_raw || bug.type || 'sni').toLowerCase();
+                            if (bugType === 'ws' || bugType === 'wc') host = bug.host;
                         }
 
                         const net = window.selectedTransport || 'ws';
@@ -458,10 +475,55 @@
                     const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(link)}`;
                     
                     let sniSelectorHtml = '';
-                    if (protocol !== 'ssh') {
-                        const bugOptions = (info.bugs || []).map(b =>
-                            `<option value="${b.id}">${b.label || b.name} (${b.host})${b.type ? ' — ' + b.type.toUpperCase() : ''}</option>`
+                    if (protocol === 'zvpn') {
+                        // ZVPN: simple host:port:password, no SNI/transport/QR
+                        window.copyZvpnLink = function() {
+                            const inp = document.getElementById('zvpnLink');
+                            if (inp) { inp.select(); inp.setSelectionRange(0, 99999); document.execCommand('copy'); }
+                        };
+                        const zvpnHost = info.domain || '{{ request()->getHost() }}';
+                        const zvpnPort = info.port || '5667';
+                        const zvpnPass = info.password || info.uuid || '';
+                        const zvpnLink = `${zvpnHost}:${zvpnPort}:${zvpnPass}`;
+                        const zvpnHtml = `
+                        <div class="text-start bg-body-tertiary p-3 rounded border">
+                            <table class="table table-sm table-borderless mb-0">
+                                <tr><td class="text-muted" width="110">Host</td><td class="fw-bold text-body">: ${zvpnHost}</td></tr>
+                                <tr><td class="text-muted">Port</td><td class="fw-bold text-body">: ${zvpnPort}</td></tr>
+                                <tr><td class="text-muted">Password</td><td class="fw-bold text-body font-monospace small">: <span style="user-select:all;">${zvpnPass}</span></td></tr>
+                            </table>
+                        </div>
+                        <div class="mt-3 text-start">
+                            <div class="input-group input-group-sm mb-2">
+                                <input type="text" id="zvpnLink" class="form-control font-monospace small bg-dark text-light" value="${zvpnLink}" readonly onclick="this.select()">
+                                <button class="btn btn-outline-secondary" type="button" title="Salin Link" onclick="window.copyZvpnLink(this)"><i class="fas fa-copy"></i></button>
+                            </div>
+                        </div>
+                        `;
+                        Swal.fire({
+                            title: `<span class="fw-bold"><i class="fas fa-bolt text-danger me-2"></i>Detail ZVPN</span>`,
+                            html: zvpnHtml,
+                            width: 480,
+                            confirmButtonText: 'Tutup',
+                            confirmButtonColor: '#0d6efd'
+                        });
+                        return;
+                    } else if (protocol !== 'ssh') {
+                        // Group bugs by type for optgroups
+                        const bugGroups = { sni: [], ws: [], wc: [] };
+                        (info.bugs || []).forEach(b => {
+                            const t = (b.type_raw || b.type || 'sni').toLowerCase();
+                            if (!bugGroups[t]) bugGroups[t] = [];
+                            bugGroups[t].push(b);
+                        });
+                        const optOf = (list) => list.map(b =>
+                            `<option value="${b.id}" data-type="${b.type_raw || b.type || 'sni'}" data-host="${b.host}">${b.label || b.name} (${b.host})</option>`
                         ).join('');
+                        const bugOptions = [
+                            bugGroups.sni.length ? `<optgroup label="SNI — Beda Host Header">${optOf(bugGroups.sni)}</optgroup>` : '',
+                            bugGroups.ws.length ? `<optgroup label="WS (WebSocket)">${optOf(bugGroups.ws)}</optgroup>` : '',
+                            bugGroups.wc.length ? `<optgroup label="WC (Wildcard/Bug Domain)">${optOf(bugGroups.wc)}</optgroup>` : ''
+                        ].join('');
                         sniSelectorHtml = `
                         <div class="mt-3 text-start">
                             <label class="form-label fw-bold text-secondary small mb-1">Pilih Bug / SNI:</label>
@@ -527,13 +589,13 @@
                         </div>
                     ` : '';
                     const htmlContent = `
-                        <div class="text-center mb-3">
-                            <img src="${qrUrl}" id="swalQrCode" alt="QR Code" class="img-fluid border p-2 rounded shadow-sm bg-white" style="max-width: 200px; transition: all 0.3s;">
-                        </div>
+                        ${protocol === 'ssh'
+                            ? `<div class="text-center text-muted small mb-2">Tidak ada QR untuk SSH (gunakan payload manual di bawah)</div>`
+                            : `<div class="text-center mb-3"><img src="${qrUrl}" id="swalQrCode" alt="QR Code" class="img-fluid border p-2 rounded shadow-sm bg-white" style="max-width: 200px; transition: all 0.3s;"></div>`}
                         <div class="text-start bg-body-tertiary p-3 rounded border">
                             <table class="table table-sm table-borderless mb-0">
                                 <tr><td class="text-muted" width="110">Username</td><td class="fw-bold text-body">: ${info.username}</td></tr>
-                                <tr><td class="text-muted">Pass / UUID</td><td class="fw-bold text-body font-monospace small">: <span style="user-select: all;">${info.uuid}</span></td></tr>
+                                <tr><td class="text-muted">Pass / UUID</td><td class="fw-bold text-body font-monospace small">: <span style="user-select: all;">${protocol === 'ssh' ? (info.password || '-') : info.uuid}</span></td></tr>
                                 <tr><td class="text-muted">Protocol</td><td class="fw-bold text-body text-uppercase">: ${protocol}</td></tr>
                                 <tr><td class="text-muted">Domain</td><td class="fw-bold text-body">: ${info.domain}</td></tr>
                                 <tr><td class="text-muted">Limit IP</td><td class="fw-bold text-body">: ${info.ip_limit}</td></tr>

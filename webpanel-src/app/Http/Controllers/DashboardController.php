@@ -19,7 +19,7 @@ class DashboardController extends Controller
             $ssnCount = \App\Models\VpnAccount::where('user_id', $authUser->id)->where('service', 'shadowsocks')->count();
         } else {
             // Sumber kebenaran: users.db panel via bridge netmedia-db
-            $counts = ['ssh' => 0, 'vless' => 0, 'vmess' => 0, 'trojan' => 0, 'shadowsocks' => 0];
+            $counts = ['ssh' => 0, 'vless' => 0, 'vmess' => 0, 'trojan' => 0, 'shadowsocks' => 0, 'ovpn' => 0, 'zvpn' => 0];
             $res = $vpn->executeBash('netmedia-db counts');
             $parsed = json_decode(trim((string) ($res['output'] ?? '')), true);
             if (is_array($parsed)) {
@@ -32,8 +32,10 @@ class DashboardController extends Controller
             $vlsCount = $counts['vless'];
             $trjCount = $counts['trojan'];
             $ssnCount = $counts['shadowsocks'];
+            $zvpnCount = $counts['zvpn'];
+            $ovpnCount = $counts['ovpn'];
         }
 
-        return view('dashboard', compact('sshCount', 'vmsCount', 'vlsCount', 'trjCount', 'ssnCount'));
+        return view('dashboard', compact('sshCount', 'vmsCount', 'vlsCount', 'trjCount', 'ssnCount', 'zvpnCount', 'ovpnCount'));
     }
 }

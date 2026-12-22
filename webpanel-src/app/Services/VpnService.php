@@ -123,10 +123,10 @@ class VpnService
         $rowsRaw = trim($this->executeBash('netmedia-db rows')['output']);
         $suspRaw = trim($this->executeBash('ls -1 /etc/netmedia-panel/suspended 2>/dev/null')['output']);
         $suspended = array_filter(array_map('trim', explode("\n", $suspRaw)));
-        $cfgRaw = trim($this->executeBash('grep -oE \'"email\": \"[^\"]+\"\' /etc/netmedia-panel/conf/config.json 2>/dev/null')['output']);
+        $cfgRaw = trim($this->executeBash('grep -oE \'"email":? "[^"]+"\'' . " " . escapeshellarg('/etc/netmedia-panel/conf/config.json') . ' 2>/dev/null')['output']);
         $inCfg = [];
         foreach (array_filter(explode("\n", $cfgRaw)) as $m) {
-            if (preg_match('/"email": "([^"]+)"/', $m, $mm)) $inCfg[$mm[1]] = true;
+            if (preg_match('/"email": ?"([^"]+)"/', $m, $mm)) $inCfg[$mm[1]] = true;
         }
 
         // user OS yang benar-benar ada (SSH/OVPN/ZVPN autentikasi lewat PAM)
@@ -138,13 +138,14 @@ class VpnService
         }
         $now = time();
 
-        $protoAlias = ['ssh' => 'ssh', 'vless' => 'vless', 'vmess' => 'vmess', 'trojan' => 'trojan'];
+        $protoAlias = ['ssh' => 'ssh', 'vless' => 'vless', 'vmess' => 'vmess', 'trojan' => 'trojan', 'zvpn' => 'zvpn', 'ovpn' => 'ovpn'];
+        $seen = [];
         $accounts = [];
         foreach (array_filter(explode("\n", $rowsRaw)) as $line) {
             $p = explode('|', trim($line));
             if (count($p) < 5) continue;
             [$user, $expEpoch] = [$p[0], (int) $p[3]];
-            $protos = ($p[4] === 'all') ? 'ssh,ovpn,zvpn,vless,vmess,trojan' : $p[4];
+            $protos = ($p[4] === 'all') ? 'ssh,vless,vmess,trojan,ovpn,zvpn' : $p[4];
             $has = array_flip(array_filter(array_map('trim', explode(',', $protos))));
             $isSusp = in_array($user, $suspended, true);
             $expiresAt = $expEpoch > 0 ? date('Y-m-d H:i:s', $expEpoch) : '';
@@ -157,6 +158,11 @@ class VpnService
                 } elseif (!isset($has[$svc])) {
                     continue;
                 }
+                // Deduplicate by username+proto
+                $key = $user . '|' . $svc;
+                if (isset($seen[$key])) continue;
+                $seen[$key] = true;
+
                 $expired = $expEpoch > 0 && $expEpoch < $now;
                 $active = !$isSusp && !$expired;
                 if ($svc !== 'ssh' && !isset($inCfg[$user])) $active = false; // tidak ada di config = tidak aktif
@@ -179,17 +185,27 @@ class VpnService
     public function bugList()
     {
         // NETMEDIA: daftar bug dari bugs.db untuk dropdown SNI.
-        // Format baris: id|label|type|host|addr|sni|alpn|insec|path|nets|note
+        // Format baris: id|label|category|host|addr|sni|alpn|insec|path|nets|note
+        // category: sni (beda host header), ws (WebSocket), wc (Wildcard / bug.domain)
         $out = trim($this->executeBash('netmedia-db bugs')['output']);
         $list = [];
         foreach (array_filter(explode("\n", $out)) as $line) {
             $f = explode('|', trim($line));
-            if (count($f) >= 2 && $f[0] !== '') {
+            if (count($f) >= 2 && ($f[0] ?? '') !== '') {
+                $type = strtolower($f[2] ?? 'sni');
+                // Normalize type labels for display
+                $typeLabel = match ($type) {
+                    'ws' => 'WS',
+                    'wc' => 'WC',
+                    'sni', '' => 'SNI',
+                    default => strtoupper($type),
+                };
                 $list[] = [
                     'id' => $f[0],
                     'name' => $f[1] ?? $f[0],
                     'label' => $f[1] ?? $f[0],
-                    'type' => $f[2] ?? '',
+                    'type' => $typeLabel,
+                    'type_raw' => $type,
                     'host' => $f[3] ?? '',
                     'nets' => $f[9] ?? '',
                 ];
@@ -230,7 +246,7 @@ if not domain:
 
 uuid = ''
 quota = '0'
-ip_limit = '1'
+ip_limit = '0'
 expires_at = ''
 
 # NETMEDIA: sumber data akun adalah /etc/netmedia-panel/users.db

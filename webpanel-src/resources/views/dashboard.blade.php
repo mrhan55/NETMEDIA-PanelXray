@@ -35,10 +35,10 @@
     </div>
 </div>
 
-<!-- Stats Cards (Grid 2x2 di HP, 4 Kolom di Desktop, Tanpa margin-top negatif) -->
+<!-- Stats Cards (6-column grid on desktop) -->
 <div class="row g-2 g-sm-3 g-lg-4 mb-4">
-    <!-- Card 1 -->
-    <div class="col-6 col-lg-3">
+    <!-- Card 1: VMess -->
+    <div class="col-6 col-lg-2">
         <div class="card border-0 shadow-sm h-100 overflow-hidden lift-hover">
             <div class="card-body p-3 p-md-4">
                 <div class="d-flex justify-content-between align-items-center gap-2">
@@ -54,8 +54,8 @@
         </div>
     </div>
 
-    <!-- Card 2 -->
-    <div class="col-6 col-lg-3">
+    <!-- Card 2: VLESS -->
+    <div class="col-6 col-lg-2">
         <div class="card border-0 shadow-sm h-100 overflow-hidden lift-hover">
             <div class="card-body p-3 p-md-4">
                 <div class="d-flex justify-content-between align-items-center gap-2">
@@ -71,8 +71,8 @@
         </div>
     </div>
 
-    <!-- Card 3 -->
-    <div class="col-6 col-lg-3">
+    <!-- Card 3: Trojan -->
+    <div class="col-6 col-lg-2">
         <div class="card border-0 shadow-sm h-100 overflow-hidden lift-hover">
             <div class="card-body p-3 p-md-4">
                 <div class="d-flex justify-content-between align-items-center gap-2">
@@ -88,8 +88,8 @@
         </div>
     </div>
 
-    <!-- Card 4 -->
-    <div class="col-6 col-lg-3">
+    <!-- Card 4: SSH -->
+    <div class="col-6 col-lg-2">
         <div class="card border-0 shadow-sm h-100 overflow-hidden lift-hover">
             <div class="card-body p-3 p-md-4">
                 <div class="d-flex justify-content-between align-items-center gap-2">
@@ -103,6 +103,40 @@
                 </div>
             </div>
         </div>
+    </div>
+
+    <!-- Card 5: ZVPN -->
+    <div class="col-6 col-lg-2">
+        <a href="{{ route('vpn.index', 'zvpn') }}" class="card border-0 shadow-sm h-100 overflow-hidden lift-hover text-decoration-none">
+            <div class="card-body p-3 p-md-4">
+                <div class="d-flex justify-content-between align-items-center gap-2">
+                    <div class="min-w-0">
+                        <h2 class="fw-bold text-body mb-0 nm-stat-number">{{ $zvpnCount ?? 0 }}</h2>
+                        <div class="text-muted text-uppercase fw-bold nm-stat-label">Akun ZVPN</div>
+                    </div>
+                    <div class="bg-danger-subtle rounded-3 nm-stat-icon text-danger flex-shrink-0">
+                        <i class="fas fa-bolt"></i>
+                    </div>
+                </div>
+            </div>
+        </a>
+    </div>
+
+    <!-- Card 6: OpenVPN -->
+    <div class="col-6 col-lg-2">
+        <a href="{{ route('services.index') }}" class="card border-0 shadow-sm h-100 overflow-hidden lift-hover text-decoration-none">
+            <div class="card-body p-3 p-md-4">
+                <div class="d-flex justify-content-between align-items-center gap-2">
+                    <div class="min-w-0">
+                        <h2 class="fw-bold text-body mb-0 nm-stat-number">{{ $ovpnCount ?? 0 }}</h2>
+                        <div class="text-muted text-uppercase fw-bold nm-stat-label">Akun OpenVPN</div>
+                    </div>
+                    <div class="bg-secondary-subtle rounded-3 nm-stat-icon text-secondary flex-shrink-0">
+                        <i class="fas fa-key"></i>
+                    </div>
+                </div>
+            </div>
+        </a>
     </div>
 </div>
 
