@@ -396,6 +396,7 @@
                 <a href="{{ route('vpn.index', 'shadowsocks') }}" class="menu-item {{ request()->is('vpn/shadowsocks*') ? 'active' : '' }}"><i class="fas fa-moon"></i> Shadowsocks</a>
                 @endif
                 <a href="{{ route('vpn.index', 'ssh') }}" class="menu-item {{ request()->is('vpn/ssh*') ? 'active' : '' }}"><i class="fas fa-terminal"></i> SSH</a>
+                <a href="{{ route('vpn.index', 'zvpn') }}" class="menu-item {{ request()->is('vpn/zvpn*') ? 'active' : '' }}"><i class="fas fa-bolt"></i> ZVPN</a>
             </div>
             <div class="menu-group">
                 <div class="menu-header">Layanan Lain</div>

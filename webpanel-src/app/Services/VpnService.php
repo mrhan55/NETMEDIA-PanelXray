@@ -245,6 +245,7 @@ if not domain:
         domain = ''
 
 uuid = ''
+password = ''
 quota = '0'
 ip_limit = '0'
 expires_at = ''
@@ -255,6 +256,8 @@ try:
         k, _, v = ln.partition('=')
         if k == 'uuid':
             uuid = v
+        elif k == 'password':
+            password = v
         elif k == 'expires_at':
             expires_at = v
 except Exception:
@@ -298,7 +301,9 @@ try:
         except Exception:
             continue
     sd_ports = os.popen("ss -ulnp 2>/dev/null | grep -oE '127.0.0.1:(5300|5301)' | cut -d: -f2 | sort -u | paste -sd, -").read().strip() or '5300,5301'
-    sd_active = os.popen("systemctl is-active netmedia-dnstt 2>/dev/null").read().strip() == 'active' \\
+    # Add port labels for display
+    sd_ports = sd_ports.replace('5300', '5300 (NS)').replace('5301', '5301 (NS HC)').replace(', ', ', ')
+    sd_active = os.popen("systemctl is-active netmedia-dnstt 2>/dev/null").read().strip() == 'active' \
              or os.popen("systemctl is-active netmedia-dnstt-hc 2>/dev/null").read().strip() == 'active'
     if sd_pub:
         slowdns = {
@@ -331,6 +336,7 @@ print(json.dumps({
     'success': True,
     'domain': domain,
     'uuid': uuid,
+    'password': password,
     'quota': quota,
     'ip_limit': ip_limit,
     'expires_at': expires_at,

@@ -9,14 +9,14 @@ use Illuminate\Support\Facades\Log;
 class VpnController extends Controller
 {
     protected $vpn;
-    protected $protocols = ['ssh', 'vmess', 'vless', 'trojan'];
+    protected $protocols = ['ssh', 'vmess', 'vless', 'trojan', 'zvpn'];
 
     public function __construct(VpnService $vpn)
     {
         $this->vpn = $vpn;
         // Shadowsocks hanya tampil bila diaktifkan di config/protocols.php
         if (config('protocols.shadowsocks')) {
-            $this->protocols = ['ssh', 'vmess', 'vless', 'trojan', 'shadowsocks'];
+            $this->protocols = ['ssh', 'vmess', 'vless', 'trojan', 'zvpn', 'shadowsocks'];
         }
     }
 
@@ -175,8 +175,8 @@ class VpnController extends Controller
         $validated = $request->validate([
             'username' => 'required|string|max:32|regex:/^[a-z_][a-z0-9_-]{0,31}$/',
             'password' => 'nullable|string|max:30',
-            'limit_ip' => 'nullable|integer|min:1',
-            'expired' => 'required|integer|min:1|max:365',
+            'limit_ip' => 'nullable|integer|min:0',
+            'expired' => 'required|integer|min:0|max:365',
             'sni_config' => 'nullable|string|max:64',
             'quota' => 'nullable|integer|min:0',
             'protos' => 'nullable|array',
@@ -200,6 +200,11 @@ class VpnController extends Controller
         }
 
         $authUser = auth()->user();
+
+        // Lifetime (0 hari) hanya boleh dibuat Admin
+        if ($exp == 0 && $authUser->role !== 'admin') {
+            return back()->with('sweet_error', 'Lifetime (Tanpa Batas) hanya dapat dibuat oleh Admin.')->withInput();
+        }
 
         $maxIpLimit = (int) (\App\Models\Setting::where('key', 'max_ip_limit')->value('value') ?? 0);
         if ($authUser->role === 'customer' && $maxIpLimit > 0 && $ip > $maxIpLimit) {
@@ -289,17 +294,46 @@ class VpnController extends Controller
 
         if ($protocol === 'ssh') {
             // SSH creation: shell WAJIB /bin/bash (nologin/false mematikan SSH-over-WS), home dibuat (-m).
-            $later = date('Y-m-d', strtotime("+$exp days"));
             $safeUser = escapeshellarg($userStr);
             $safePw = escapeshellarg($pw);
-            $res = $this->vpn->executeBash(
-                "useradd -m -e {$later} -s /bin/bash {$safeUser} && printf '%s:%s\\n' {$safeUser} {$safePw} | chpasswd"
-            );
+            if ($exp == 0) {
+                // Lifetime: tanpa expiry OS (chage -E -1) + epoch 0 di users.db.
+                $this->vpn->executeBash(
+                    "useradd -m -s /bin/bash {$safeUser} && printf '%s:%s\\n' {$safeUser} {$safePw} | chpasswd && chage -E -1 {$safeUser} >/dev/null 2>&1 || true"
+                );
+            } else {
+                $later = date('Y-m-d', strtotime("+$exp days"));
+                $this->vpn->executeBash(
+                    "useradd -m -e {$later} -s /bin/bash {$safeUser} && printf '%s:%s\\n' {$safeUser} {$safePw} | chpasswd"
+                );
+            }
+            $res = $this->vpn->executeBash('id -u ' . $safeUser . ' >/dev/null 2>&1 && echo 1');
             if ($res['success']) {
                 $protosDb = implode(',', array_merge(['ssh'], $protosExtra));
                 $this->vpn->executeBash('netmedia-db register ' . $safeUser . ' ' . (int) $exp . ' ' . escapeshellarg($protosDb) . ' ' . $safePw);
+                if ($exp == 0) {
+                    $this->vpn->executeBash('netmedia-db setexpiry ' . $safeUser . ' 0');
+                }
                 $this->vpn->executeBash('mkdir -p /etc/netmedia-panel/limit && echo ' . escapeshellarg((string) $ip) . ' > ' . escapeshellarg("/etc/netmedia-panel/limit/ssh_{$userStr}_ip"));
             }
+        } elseif ($protocol === 'zvpn') {
+            // ZVPN: identik akun SSH (username+password via PAM), registrasi ke users.db.
+            $safeUser = escapeshellarg($userStr);
+            $safePw = escapeshellarg($pw);
+            $this->vpn->executeBash(
+                'useradd -m -s /bin/bash ' . $safeUser . ' 2>/dev/null || true; printf \'%s:%s\n\' ' . $safeUser . ' ' . $safePw . ' | chpasswd'
+            );
+            if ($exp == 0) {
+                $this->vpn->executeBash('chage -E -1 ' . $safeUser . ' 2>/dev/null || true');
+            }
+            $this->vpn->executeBash('netmedia-db register ' . $safeUser . ' ' . (int) $exp . ' zvpn ' . $safePw);
+            if ($exp == 0) {
+                $this->vpn->executeBash('netmedia-db setexpiry ' . $safeUser . ' 0');
+            }
+            if ($ip > 0) {
+                $this->vpn->executeBash('mkdir -p /etc/netmedia-panel/limit && echo ' . escapeshellarg((string) $ip) . ' > ' . escapeshellarg("/etc/netmedia-panel/limit/zvpn_{$userStr}_ip"));
+            }
+            $res = ['success' => true, 'output' => '', 'error' => ''];
         } else {
             // Xray protocols: pipe input lines to the appropriate add script
             $scriptMap = [
@@ -386,7 +420,7 @@ class VpnController extends Controller
         $quota = 0;
         $limit_ip = 1;
 
-        if ($protocol !== 'ssh') {
+        if ($protocol !== 'ssh' && $protocol !== 'zvpn') {
             // Fetch Quota
             $resQ = $this->vpn->executeBash("cat /etc/{$protocol}/{$user} 2>/dev/null");
             $qBytes = intval(trim($resQ['output']));
@@ -400,6 +434,8 @@ class VpnController extends Controller
         $lIp = intval(trim($resIp['output']));
         if ($lIp > 0) {
             $limit_ip = $lIp;
+        } elseif ($lIp === 0 && trim($resIp['output']) === '0') {
+            $limit_ip = 0;
         }
 
         $basePrice = \App\Models\Price::where('protocol', $protocol)->value('price') ?? 0;
@@ -414,9 +450,9 @@ class VpnController extends Controller
         $authUser = auth()->user();
         
         $validated = $request->validate([
-            'days' => 'required|integer|min:1|max:365',
+            'days' => 'required|integer|min:0|max:365',
             'quota' => 'nullable|integer|min:0',
-            'limit_ip' => 'nullable|integer|min:1',
+            'limit_ip' => 'nullable|integer|min:0',
             'payment_method' => 'nullable|string|in:saldo,qris'
         ]);
         
@@ -424,6 +460,11 @@ class VpnController extends Controller
         $quota = (int) ($validated['quota'] ?? 0);
         $limit_ip = (int) ($validated['limit_ip'] ?? 1);
         $paymentMethod = $validated['payment_method'] ?? 'saldo';
+
+        // Lifetime (0 hari) hanya boleh dilakukan Admin
+        if ($days == 0 && $authUser->role !== 'admin') {
+            return back()->with('sweet_error', 'Lifetime (Tanpa Batas) hanya dapat diatur oleh Admin.')->withInput();
+        }
 
         $totalPrice = 0;
 
@@ -480,15 +521,32 @@ class VpnController extends Controller
         }
 
         if ($protocol === 'ssh') {
+            if ($days == 0) {
+                // Lifetime: hapus batas expiry OS + epoch 0 di users.db
+                $safeUser = escapeshellarg((string) $user);
+                $this->vpn->executeBash('chage -E -1 ' . $safeUser . ' 2>/dev/null || true');
+                $this->vpn->executeBash('netmedia-db setexpiry ' . $safeUser . ' 0');
+                $res = ['success' => true, 'expires_at' => 'never'];
+            } else {
+                $this->vpn->executeBash("netmedia-db renew " . escapeshellarg($user) . " " . $days);
+                $res = $this->vpn->renewSshAccount($user, $days, $limit_ip);
+            }
+        } elseif ($protocol === 'zvpn') {
+            // ZVPN: identik akun SSH (users.db), perpanjang lewat netmedia-db.
             $this->vpn->executeBash("netmedia-db renew " . escapeshellarg($user) . " " . $days);
-            $res = $this->vpn->renewSshAccount($user, $days, $limit_ip);
+            if ($days == 0) {
+                $this->vpn->executeBash('netmedia-db setexpiry ' . escapeshellarg($user) . ' 0');
+                $res = ['success' => true, 'expires_at' => 'never'];
+            } else {
+                $res = ['success' => true, 'expires_at' => date('Y-m-d', strtotime("+$days days"))];
+            }
         } else {
             $res = $this->vpn->renewXrayAccount($protocol, $user, $days, $quota, $limit_ip);
         }
 
         if (!empty($res['success'])) {
             $newExpiry = $res['expires_at'] ?? null;
-            if ($newExpiry) {
+            if ($newExpiry && $newExpiry !== 'never') {
                 $this->vpn->updateAccountExpiry($protocol, $user, $newExpiry);
             }
 
@@ -554,6 +612,9 @@ class VpnController extends Controller
         $safeUser = escapeshellarg((string) $user);
         if ($protocol === 'ssh') {
             $res = $this->vpn->executeBash("suspssh --user {$safeUser} --reason manual");
+        } elseif ($protocol === 'zvpn') {
+            $this->vpn->executeBash('netmedia-db suspend ' . $safeUser . ' manual >/dev/null 2>&1 || true');
+            $res = $this->vpn->executeBash("suspssh --user {$safeUser} --reason manual");
         } else {
             $scriptMap = [
                 'vmess' => 'suspws',
@@ -597,6 +658,9 @@ class VpnController extends Controller
 
         $safeUser = escapeshellarg((string) $user);
         if ($protocol === 'ssh') {
+            $res = $this->vpn->executeBash("unsuspssh --user {$safeUser}");
+        } elseif ($protocol === 'zvpn') {
+            $this->vpn->executeBash('netmedia-db unsuspend ' . $safeUser . ' >/dev/null 2>&1 || true');
             $res = $this->vpn->executeBash("unsuspssh --user {$safeUser}");
         } else {
             $scriptMap = [
@@ -643,6 +707,16 @@ class VpnController extends Controller
                 "netmedia-db delete {$safeUser} >/dev/null 2>&1 || true; userdel -f {$safeUser} 2>/dev/null || true; "
                 . "rm -f {$limitFile} {$suspFile} {$stateFile} {$quotaFile} {$htmlFile}; "
                 . "[[ -f /etc/ssh/.ssh.db ]] && sed -i {$userRegex} /etc/ssh/.ssh.db 2>/dev/null || true"
+            );
+        } elseif ($protocol === 'zvpn') {
+            // ZVPN: hapus dari users.db + user OS + limit ip.
+            $safeUser = escapeshellarg((string) $user);
+            $limitFile = escapeshellarg('/etc/netmedia-panel/limit/zvpn_' . $user . '_ip');
+            $stateFile = escapeshellarg('/etc/netmedia-panel/limit/.state/zvpn/' . $user . '.state');
+            $this->vpn->executeBash(
+                "netmedia-db delete {$safeUser} >/dev/null 2>&1 || true; userdel -f {$safeUser} 2>/dev/null || true; "
+                . "rm -f {$limitFile} {$stateFile}; "
+                . "systemctl restart netmedia-zivpn >/dev/null 2>&1 || true; systemctl restart netmedia-xray >/dev/null 2>&1 || true"
             );
         } else {
             // NETMEDIA: akun xray hidup di /etc/netmedia-panel/users.db; hapus dari sana lalu regenerasi config.

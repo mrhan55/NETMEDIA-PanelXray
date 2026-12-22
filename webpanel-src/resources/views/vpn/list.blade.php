@@ -130,7 +130,11 @@
                             $formattedExp = !empty($expStr) ? \Carbon\Carbon::parse($expStr)->format('d M Y') : '-';
                             
                             $daysLeft = 0;
-                            if(!empty($expStr)) {
+                            $isLifetime = false;
+                            if(empty($expStr) || $expStr == '0') {
+                                $isLifetime = true;
+                                $daysLeft = PHP_INT_MAX;
+                            } else {
                                 $daysLeft = \Carbon\Carbon::now()->diffInDays(\Carbon\Carbon::parse($expStr), false);
                             }
                             
@@ -139,7 +143,7 @@
                                 $status = 'pending';
                             } elseif ($user['active'] == 0) {
                                 $status = 'suspended';
-                            } elseif ($daysLeft <= 3 && $daysLeft >= 0) {
+                            } elseif ($daysLeft <= 3 && $daysLeft >= 0 && !$isLifetime) {
                                 $status = 'almost_expired';
                             } elseif ($daysLeft < 0) {
                                 $status = 'expired';
@@ -151,9 +155,15 @@
                             @if(auth()->user()->role === 'admin')
                             <td class="py-2 text-secondary" data-label="Pembuat">{{ $user['creator_name'] ?? 'Sistem' }}</td>
                             @endif
-                            <td class="py-2 fw-medium text-secondary" data-label="Limit IP">{{ $user['ip_limit'] ?? 1 }}</td>
+                            <td class="py-2 fw-medium text-secondary" data-label="Limit IP">{{ ($user['ip_limit'] ?? 1) == 0 ? 'Unlimited' : ($user['ip_limit'] ?? 1) }}</td>
                             <td class="py-2 text-secondary" data-label="Dibuat">{{ $formattedCreated }}</td>
-                            <td class="py-2 text-secondary" data-label="Kedaluwarsa">{{ $formattedExp }}</td>
+                            <td class="py-2 text-secondary" data-label="Kedaluwarsa">
+                                @if(empty($expStr) || $expStr == '0' || $formattedExp === '-')
+                                    <span class="badge bg-info">Lifetime</span>
+                                @else
+                                    {{ $formattedExp }}
+                                @endif
+                            </td>
                             <td class="py-2" data-label="Status">
                                 @if($status === 'pending')
                                     <span class="badge bg-warning text-dark">Menunggu Pembayaran</span>
@@ -598,11 +608,50 @@
                                 <tr><td class="text-muted">Pass / UUID</td><td class="fw-bold text-body font-monospace small">: <span style="user-select: all;">${protocol === 'ssh' ? (info.password || '-') : info.uuid}</span></td></tr>
                                 <tr><td class="text-muted">Protocol</td><td class="fw-bold text-body text-uppercase">: ${protocol}</td></tr>
                                 <tr><td class="text-muted">Domain</td><td class="fw-bold text-body">: ${info.domain}</td></tr>
-                                <tr><td class="text-muted">Limit IP</td><td class="fw-bold text-body">: ${info.ip_limit}</td></tr>
+                                <tr><td class="text-muted">Limit IP</td><td class="fw-bold text-body">: ${(info.ip_limit == 0 || info.ip_limit === '0') ? 'Unlimited' : info.ip_limit}</td></tr>
                                 <tr><td class="text-muted">Quota</td><td class="fw-bold text-body">: ${info.quota == 0 ? 'Unlimited' : info.quota} GB</td></tr>
                             </table>
                         </div>
                         ${slowDnsHtml}
+                        ${protocol === 'ssh' ? `
+                        <div class="mt-3 text-start bg-body-tertiary p-3 rounded border">
+                            <div class="d-flex align-items-center justify-content-between mb-2">
+                                <span class="fw-bold text-body"><i class="fas fa-terminal text-secondary me-2"></i>SSH Payload Templates</span>
+                            </div>
+                            <table class="table table-sm table-borderless mb-0 align-middle">
+                                <tr>
+                                    <th class="text-muted fw-normal">Port</th>
+                                    <td class="fw-bold text-body">5300 (NS), 5301 (NS HC)</td>
+                                </tr>
+                            </table>
+                            <div class="small fw-bold text-secondary mt-2 mb-1">WS (HTTP/Non-TLS) — Port 5300:</div>
+                            <div class="input-group input-group-sm mb-1">
+                                <textarea class="form-control font-monospace" style="font-size:0.75rem;" rows="3" readonly onclick="this.select()">GET / HTTP/1.1[crlf]Host: ${info.domain}[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]</textarea>
+                                <button class="btn btn-outline-secondary" type="button" title="Salin" onclick="navigator.clipboard.writeText(this.previousElementSibling.value.replace(/\[crlf\]/g,'\\r\\n')); this.querySelector('i').className='fas fa-check text-success'; setTimeout(()=>this.querySelector('i').className='fas fa-copy',1500);"><i class="fas fa-copy"></i></button>
+                            </div>
+                            <div class="small fw-bold text-secondary mt-2 mb-1">WS TLS (SSL) — Port 5301:</div>
+                            <div class="input-group input-group-sm mb-1">
+                                <textarea class="form-control font-monospace" style="font-size:0.75rem;" rows="3" readonly onclick="this.select()">GET wss://${info.domain}/ HTTP/1.1[crlf]Host: ${info.domain}[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]</textarea>
+                                <button class="btn btn-outline-secondary" type="button" title="Salin" onclick="navigator.clipboard.writeText(this.previousElementSibling.value.replace(/\[crlf\]/g,'\\r\\n')); this.querySelector('i').className='fas fa-check text-success'; setTimeout(()=>this.querySelector('i').className='fas fa-copy',1500);"><i class="fas fa-copy"></i></button>
+                            </div>
+                            <div class="small fw-bold text-secondary mt-2 mb-1">Enhanced (Split) — Port 5301:</div>
+                            <div class="input-group input-group-sm mb-1">
+                                <textarea class="form-control font-monospace" style="font-size:0.75rem;" rows="3" readonly onclick="this.select()">PATCH / HTTP/1.1[crlf]Host: ${info.domain}[crlf]Host: HTTP_CUSTOM_BUG[crlf]Upgrade: websocket[crlf]Connection: Upgrade[crlf][crlf]</textarea>
+                                <button class="btn btn-outline-secondary" type="button" title="Salin" onclick="navigator.clipboard.writeText(this.previousElementSibling.value.replace(/\[crlf\]/g,'\\r\\n')); this.querySelector('i').className='fas fa-check text-success'; setTimeout(()=>this.querySelector('i').className='fas fa-copy',1500);"><i class="fas fa-copy"></i></button>
+                            </div>
+                            <div class="small fw-bold text-secondary mt-2 mb-1">HTTP Custom Non-TLS (Port 80) — vn.${info.domain}:80@${info.username}:${info.password || info.uuid}</div>
+                            <div class="input-group input-group-sm mb-1">
+                                <input type="text" class="form-control font-monospace" style="font-size:0.75rem;" value="vn.${info.domain}:80@${info.username}:${info.password || '-'}" readonly onclick="this.select()">
+                                <button class="btn btn-outline-secondary" type="button" title="Salin" onclick="navigator.clipboard.writeText(this.previousElementSibling.value); this.querySelector('i').className='fas fa-check text-success'; setTimeout(()=>this.querySelector('i').className='fas fa-copy',1500);"><i class="fas fa-copy"></i></button>
+                            </div>
+                            <div class="small fw-bold text-secondary mt-2 mb-1">HTTP Custom TLS (Port 443) — vn.${info.domain}:443@${info.username}:${info.password || info.uuid}</div>
+                            <div class="input-group input-group-sm">
+                                <input type="text" class="form-control font-monospace" style="font-size:0.75rem;" value="vn.${info.domain}:443@${info.username}:${info.password || '-'}" readonly onclick="this.select()">
+                                <button class="btn btn-outline-secondary" type="button" title="Salin" onclick="navigator.clipboard.writeText(this.previousElementSibling.value); this.querySelector('i').className='fas fa-check text-success'; setTimeout(()=>this.querySelector('i').className='fas fa-copy',1500);"><i class="fas fa-copy"></i></button>
+                            </div>
+                            <div class="form-text mt-2">Ganti <code>HTTP_CUSTOM_BUG</code> di payload Enhanced dengan bug host (mis. <code>edge-ig-mqtt-p4-shv-01-fml2.facebook.com</code>) untuk http-custom.</div>
+                        </div>
+                        ` : ''}
                         ${sniSelectorHtml}
                         <div class="mt-3 text-start">
                             <label class="form-label fw-bold text-secondary small mb-1">Link Konfigurasi:</label>
@@ -881,6 +930,9 @@
                                 @foreach([1, 3, 7, 14, 30, 60] as $day)
                                     <button type="button" class="btn btn-outline-primary create-day-btn" data-days="{{ $day }}">{{ $day }} Hari</button>
                                 @endforeach
+                                @if(auth()->user()->role === 'admin')
+                                    <button type="button" class="btn btn-outline-danger create-day-btn" data-days="0">Lifetime (Tanpa Batas)</button>
+                                @endif
                             </div>
                             @if(auth()->user()->role === 'customer')
                                 <small class="text-muted d-block mt-2"><i class="fas fa-info-circle me-1"></i>Akun trial dibatasi maksimal 3 kali pembuatan per minggu.</small>
@@ -891,7 +943,7 @@
                             <label class="form-label fw-bold text-secondary">Limit IP</label>
                             <div class="input-group input-group-sm">
                                 <button class="btn btn-outline-secondary" type="button" onclick="decrementInput('createLimitIpInput')">-</button>
-                                <input type="number" name="limit_ip" id="createLimitIpInput" class="form-control form-control-sm text-center" value="1" min="1" @if($maxIpLimit > 0) max="{{ $maxIpLimit }}" @endif>
+                                <input type="number" name="limit_ip" id="createLimitIpInput" class="form-control form-control-sm text-center" value="1" min="0" @if($maxIpLimit > 0) max="{{ $maxIpLimit }}" @endif>
                                 <button class="btn btn-outline-secondary" type="button" onclick="incrementInput('createLimitIpInput')">+</button>
                             </div>
                         </div>
@@ -900,7 +952,7 @@
                             <label class="form-label fw-bold text-secondary">Limit IP</label>
                             <div class="input-group input-group-sm">
                                 <button class="btn btn-outline-secondary" type="button" onclick="decrementInput('createLimitIpInput')">-</button>
-                                <input type="number" name="limit_ip" id="createLimitIpInput" class="form-control form-control-sm text-center" value="1" min="1" @if($maxIpLimit > 0) max="{{ $maxIpLimit }}" @endif>
+                                <input type="number" name="limit_ip" id="createLimitIpInput" class="form-control form-control-sm text-center" value="1" min="0" @if($maxIpLimit > 0) max="{{ $maxIpLimit }}" @endif>
                                 <button class="btn btn-outline-secondary" type="button" onclick="incrementInput('createLimitIpInput')">+</button>
                             </div>
                             <small class="text-muted d-block mt-1">{{ $maxIpLimit > 0 ? 'Maks ' . $maxIpLimit . ' IP' : '' }}</small>
@@ -977,6 +1029,9 @@
                                 @foreach([1, 3, 7, 14, 30, 60] as $day)
                                     <button type="button" class="btn btn-outline-primary renew-day-btn" data-days="{{ $day }}">{{ $day }} Hari</button>
                                 @endforeach
+                                @if(auth()->user()->role === 'admin')
+                                    <button type="button" class="btn btn-outline-danger renew-day-btn" data-days="0">Lifetime (Tanpa Batas)</button>
+                                @endif
                             </div>
                         </div>
                         @if(auth()->user()->role === 'admin')
@@ -984,7 +1039,7 @@
                             <label class="form-label fw-bold text-secondary">Limit IP</label>
                             <div class="input-group input-group-sm">
                                 <button class="btn btn-outline-secondary" type="button" onclick="decrementInput('renewLimitIpInput')">-</button>
-                                <input type="number" name="limit_ip" id="renewLimitIpInput" class="form-control form-control-sm text-center" value="1" min="1" @if($maxIpLimit > 0) max="{{ $maxIpLimit }}" @endif>
+                                <input type="number" name="limit_ip" id="renewLimitIpInput" class="form-control form-control-sm text-center" value="1" min="0" @if($maxIpLimit > 0) max="{{ $maxIpLimit }}" @endif>
                                 <button class="btn btn-outline-secondary" type="button" onclick="incrementInput('renewLimitIpInput')">+</button>
                             </div>
                         </div>
@@ -993,7 +1048,7 @@
                             <label class="form-label fw-bold text-secondary">Limit IP</label>
                             <div class="input-group input-group-sm">
                                 <button class="btn btn-outline-secondary" type="button" onclick="decrementInput('renewLimitIpInput')">-</button>
-                                <input type="number" name="limit_ip" id="renewLimitIpInput" class="form-control form-control-sm text-center" value="1" min="1" @if($maxIpLimit > 0) max="{{ $maxIpLimit }}" @endif>
+                                <input type="number" name="limit_ip" id="renewLimitIpInput" class="form-control form-control-sm text-center" value="1" min="0" @if($maxIpLimit > 0) max="{{ $maxIpLimit }}" @endif>
                                 <button class="btn btn-outline-secondary" type="button" onclick="incrementInput('renewLimitIpInput')">+</button>
                             </div>
                             <small class="text-muted d-block mt-1">{{ $maxIpLimit > 0 ? 'Maks ' . $maxIpLimit . ' IP' : '' }}</small>

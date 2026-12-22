@@ -47,13 +47,39 @@
                         @if($protocol !== 'ssh')
                         <div class="mb-3">
                             <label class="form-label fw-bold">Custom SNI</label>
-                            <select name="sni_config" class="form-select">
-                                <option value="" {{ old('sni_config') === '' ? 'selected' : '' }}>Tanpa konfigurasi (Default)</option>
-                                @foreach(($bugs ?? []) as $bug)
-                                    <option value="{{ $bug['id'] ?? $bug['name'] }}" {{ old('sni_config') === ($bug['id'] ?? $bug['name']) ? 'selected' : '' }}>{{ $bug['label'] ?? $bug['name'] }} ({{ $bug['host'] }})@if(!empty($bug['type'])) — {{ strtoupper($bug['type']) }}@endif</option>
-                                @endforeach
+                            <select name="sni_config" class="form-select" id="sniBugSelect">
+                                <option value="">Tanpa konfigurasi (Default)</option>
+                                @php
+                                    $groups = ['sni' => [], 'ws' => [], 'wc' => []];
+                                    foreach (($bugs ?? []) as $bug) {
+                                        $typeRaw = $bug['type_raw'] ?? strtolower($bug['type'] ?? 'sni');
+                                        if (!isset($groups[$typeRaw])) $groups[$typeRaw] = [];
+                                        $groups[$typeRaw][] = $bug;
+                                    }
+                                @endphp
+                                @if(count($groups['sni']))
+                                <optgroup label="SNI — Beda Host Header">
+                                    @foreach($groups['sni'] as $bug)
+                                    <option value="{{ $bug['id'] }}" data-type="sni" data-host="{{ $bug['host'] }}" {{ old('sni_config') === $bug['id'] ? 'selected' : '' }}>{{ $bug['label'] }} ({{ $bug['host'] }})</option>
+                                    @endforeach
+                                </optgroup>
+                                @endif
+                                @if(count($groups['ws']))
+                                <optgroup label="WS (WebSocket)">
+                                    @foreach($groups['ws'] as $bug)
+                                    <option value="{{ $bug['id'] }}" data-type="ws" data-host="{{ $bug['host'] }}" {{ old('sni_config') === $bug['id'] ? 'selected' : '' }}>{{ $bug['label'] }} ({{ $bug['host'] }})</option>
+                                    @endforeach
+                                </optgroup>
+                                @endif
+                                @if(count($groups['wc']))
+                                <optgroup label="WC (Wildcard/Bug Domain)">
+                                    @foreach($groups['wc'] as $bug)
+                                    <option value="{{ $bug['id'] }}" data-type="wc" data-host="{{ $bug['host'] }}" {{ old('sni_config') === $bug['id'] ? 'selected' : '' }}>{{ $bug['label'] }} ({{ $bug['host'] }})</option>
+                                    @endforeach
+                                </optgroup>
+                                @endif
                             </select>
-                            <div class="form-text">Daftar bug/SNI diambil dari <code>bugs.db</code> panel. [SNI] beda host header, [WS] ikut host, [WC] wildcard.</div>
+                            <div class="form-text">Daftar bug/SNI dari <code>bugs.db</code>. [SNI] beda host header, [WS] WebSocket, [WC] Wildcard (bug.domain).</div>
                         </div>
                         @endif
 
@@ -64,6 +90,9 @@
                                 @foreach([1, 3, 7, 14, 30, 60] as $day)
                                     <button type="button" class="btn btn-outline-primary day-btn" data-days="{{ $day }}">{{ $day }} Hari</button>
                                 @endforeach
+                                @if(Auth::user()->role === 'admin')
+                                    <button type="button" class="btn btn-outline-danger day-btn" data-days="0">Lifetime (Tanpa Batas)</button>
+                                @endif
                             </div>
                         </div>
 

@@ -1,5 +1,15 @@
 @extends('layouts.app')
 
+@push('styles')
+<style>
+    .services-table td:first-child,
+    .services-table th:first-child {
+        white-space: nowrap;
+        min-width: 120px;
+    }
+</style>
+@endpush
+
 @section('content')
 <div class="container-fluid py-2">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
@@ -43,7 +53,7 @@
                         <h5 class="fw-bold mb-0"><i class="fas fa-network-wired text-primary me-2"></i> Core Tunnel</h5>
                         {!! $badge($info['xray_status'] ?? 'inactive') !!}
                     </div>
-                    <table class="table table-sm mb-3">
+                    <table class="table table-sm mb-3 services-table">
                         <tr><td class="text-muted">Xray Core</td><td>10001–10012 {!! $badge($info['xray_status'] ?? 'inactive') !!}</td></tr>
                         <tr><td class="text-muted">Dropbear</td><td>143 (internal WS) {!! $badge($info['dropbear_status'] ?? 'inactive') !!}</td></tr>
                         <tr><td class="text-muted">Squid Proxy</td><td>3128, 8000 {!! $badge($info['squid_status'] ?? 'inactive') !!}</td></tr>
@@ -66,7 +76,7 @@
                         <h5 class="fw-bold mb-0"><i class="fas fa-bolt text-warning me-2"></i> ZVPN</h5>
                         {!! $badge($info['zivpn_status'] ?? 'inactive') !!}
                     </div>
-                    <table class="table table-sm mb-3">
+                    <table class="table table-sm mb-3 services-table">
                         <tr><td class="text-muted">Diaktifkan</td><td>{{ $on($info['zivpn_enabled'] ?? 'n') ? 'Ya' : 'Tidak' }}</td></tr>
                         <tr><td class="text-muted">Binary</td><td>{{ $on($info['zivpn_installed'] ?? 'n') ? 'Terpasang' : 'Belum ada' }}</td></tr>
                         <tr><td class="text-muted">Port</td><td>{{ $info['zivpn_port'] ?? '-' }}</td></tr>
@@ -88,7 +98,7 @@
                         <h5 class="fw-bold mb-0"><i class="fas fa-lock text-success me-2"></i> OpenVPN</h5>
                         {!! $badge($info['ovpn_status_' . trim(explode(' ', $info['ovpn_ports'] ?? '1194')[0])] ?? 'inactive') !!}
                     </div>
-                    <table class="table table-sm mb-3">
+                    <table class="table table-sm mb-3 services-table">
                         <tr><td class="text-muted">Diaktifkan</td><td>{{ $on($info['ovpn_enabled'] ?? 'n') ? 'Ya' : 'Tidak' }}</td></tr>
                         <tr><td class="text-muted">Binary</td><td>{{ $on($info['ovpn_installed'] ?? 'n') ? 'Terpasang' : 'Belum ada' }}</td></tr>
                         <tr><td class="text-muted">Port</td><td>{{ trim($info['ovpn_ports'] ?? '-') ?: '-' }}</td></tr>
@@ -116,7 +126,7 @@
                         <h5 class="fw-bold mb-0"><i class="fas fa-globe text-info me-2"></i> SlowDNS</h5>
                         {!! $badge($info['slowdns_status_dnstt'] ?? 'inactive') !!}
                     </div>
-                    <table class="table table-sm mb-3">
+                    <table class="table table-sm mb-3 services-table">
                         <tr><td class="text-muted">Diaktifkan</td><td>{{ $on($info['slowdns_enabled'] ?? 'n') ? 'Ya' : 'Tidak' }}</td></tr>
                         <tr><td class="text-muted">NS dnstt</td><td class="text-break">{{ $info['slowdns_ns'] ?? '-' }}</td></tr>
                         <tr><td class="text-muted">NS HC</td><td class="text-break">{{ $info['slowdns_ns2'] ?? '-' }}</td></tr>

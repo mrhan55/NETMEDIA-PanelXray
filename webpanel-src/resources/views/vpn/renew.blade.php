@@ -33,6 +33,9 @@
                                 @foreach([1, 3, 7, 14, 30, 60] as $day)
                                     <button type="button" class="btn btn-outline-primary day-btn" data-days="{{ $day }}">{{ $day }} Hari</button>
                                 @endforeach
+                                @if(Auth::user()->role === 'admin')
+                                    <button type="button" class="btn btn-outline-danger day-btn" data-days="0">Lifetime (Tanpa Batas)</button>
+                                @endif
                             </div>
                         </div>
 

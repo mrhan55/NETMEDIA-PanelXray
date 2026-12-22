@@ -242,17 +242,26 @@
                     Swal.fire('Error', data.error, 'error');
                 } else if (data.config && typeof data.config === 'object') {
                     const info = data.config;
-                    
+
+                    // Store bugs from server response for dynamic dropdown rendering
+                    window._bugs = info.bugs || [];
+
                     window.generateVpnLink = function(sniType) {
                         let addr = info.domain;
                         let host = info.domain;
                         let sni = info.domain;
                         let label = info.username;
-                        
-                        const bugMap = @json(collect($bugs ?? [])->keyBy('name'));
-                        if (sniType && bugMap[sniType]) {
-                            sni = bugMap[sniType].host;
-                            label = info.username + " (" + sniType + ")";
+
+                        // Bug lookup: key by both id and name for flexibility
+                        const bugs = window._bugs || info.bugs || [];
+                        const bugMap = {};
+                        bugs.forEach(b => { if (b.id) bugMap[b.id] = b; if (b.name) bugMap[b.name] = b; });
+                        const bug = bugMap[sniType];
+                        if (bug) {
+                            sni = bug.host || info.domain;
+                            label = info.username + " (" + (bug.label || bug.name || sniType) + ")";
+                            const bugType = (bug.type_raw || bug.type || 'sni').toLowerCase();
+                            if (bugType === 'ws' || bugType === 'wc') host = bug.host || info.domain;
                         }
                         document.querySelectorAll('#sniSelector option').forEach(function (o) {
                             if (o.value === sniType) o.selected = true;
@@ -299,14 +308,26 @@
                     
                     let sniSelectorHtml = '';
                     if (protocol !== 'ssh' && protocol !== 'shadowsocks') {
+                        const bugGroups = { sni: [], ws: [], wc: [] };
+                        (window._bugs || []).forEach(b => {
+                            const t = (b.type_raw || b.type || 'sni').toLowerCase();
+                            if (!bugGroups[t]) bugGroups[t] = [];
+                            bugGroups[t].push(b);
+                        });
+                        const mkOpt = (list) => list.map(b =>
+                            `<option value="${b.id || b.name}" data-type="${b.type_raw || b.type || 'sni'}" data-host="${b.host}">${b.label || b.name} (${b.host})</option>`
+                        ).join('');
+                        const bugOpts = [
+                            bugGroups.sni.length ? `<optgroup label="SNI — Beda Host Header">${mkOpt(bugGroups.sni)}</optgroup>` : '',
+                            bugGroups.ws.length ? `<optgroup label="WS (WebSocket)">${mkOpt(bugGroups.ws)}</optgroup>` : '',
+                            bugGroups.wc.length ? `<optgroup label="WC (Wildcard/Bug Domain)">${mkOpt(bugGroups.wc)}</optgroup>` : ''
+                        ].join('');
                         sniSelectorHtml = `
                         <div class="mt-3 text-start">
                             <label class="form-label fw-bold text-secondary small mb-1">Pilih Mode SNI / Payload:</label>
                             <select id="sniSelector" class="form-select form-select-sm mb-2" onchange="window.updateConfigModal()">
                                 <option value="">Tanpa konfigurasi (Default SNI)</option>
-                                @foreach(($bugs ?? []) as $bug)
-                                    <option value="{{ $bug['name'] }}" data-sni="{{ $bug['host'] }}">{{ $bug['name'] }} ({{ $bug['host'] }})</option>
-                                @endforeach
+                                ${bugOpts}
                             </select>
                         </div>
                         `;

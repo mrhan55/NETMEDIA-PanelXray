@@ -393,6 +393,7 @@
                 <a href="{{ route('vpn.index', 'vless') }}" class="menu-item {{ request()->is('vpn/vless*') ? 'active' : '' }}"><i class="fas fa-shield-alt"></i> VLESS</a>
                 <a href="{{ route('vpn.index', 'trojan') }}" class="menu-item {{ request()->is('vpn/trojan*') ? 'active' : '' }}"><i class="fas fa-horse"></i> Trojan</a>
                 <a href="{{ route('vpn.index', 'ssh') }}" class="menu-item {{ request()->is('vpn/ssh*') ? 'active' : '' }}"><i class="fas fa-terminal"></i> SSH</a>
+                <a href="{{ route('vpn.index', 'zvpn') }}" class="menu-item {{ request()->is('vpn/zvpn*') ? 'active' : '' }}"><i class="fas fa-bolt"></i> ZVPN</a>
             </div>
             <div class="menu-group">
                 <div class="menu-header">Layanan Lain</div>
